@@ -31,3 +31,11 @@ done
 ```
 
 旧安装代的兼容性由代内解释器运行 `scripts/verify_kernel_consumers.py` 验证。两种测试共享 [消费者样本](scripts/kernel_consumers)。安装代、Go 探针和受信制品均由调用方显式提供。
+
+## 许可与署名
+
+本仓项目源码采用 [Apache-2.0](LICENSE)。[REUSE.toml](REUSE.toml) 沿用原仓的版权声明，文件头和相邻 `.license` 文件中的明确标注优先。外部依赖和随附材料各自保留上游许可。
+
+本仓的 Git 历史保留了 chenxya、AndrewY、pen-duo 的署名。完整贡献记录见 `git log`。此处按历史记录致谢，版权归各自权利人所有。
+
+Python 包保留[许可正文](ghrah-kernel/LICENSES/Apache-2.0.txt)，Node SDK 随附[同一许可](ghrah-kernel-node/LICENSE)。

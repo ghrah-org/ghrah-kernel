@@ -1,0 +1,20 @@
+version = 1
+
+# 沿用原仓的版权声明。文件头或相邻 .license 中的明确标注优先。
+# 历史贡献署名见 README。新增外部材料须按其来源单独标注。
+[[annotations]]
+path = [
+    ".gitignore", "*.md", "*.toml",
+    "uv.lock", "contracts/kernel/**.json", "contracts/kernel/**.py",
+    "scripts/*.py", "scripts/kernel_consumers/*.py", "scripts/kernel_consumers/*.mjs",
+    "ghrah-kernel/*.md", "ghrah-kernel/*.toml", "ghrah-kernel/uv-build-constraints.txt",
+    "ghrah-kernel/docs/*.md", "ghrah-kernel/ghrah/*.toml", "ghrah-kernel/src/**.py",
+    "ghrah-kernel/tests/**.py", "ghrah-kernel/tests/fixtures/*.json",
+    "ghrah-kernel/tools/*.py", "ghrah-kernel/tools/test-linux-x86_64.txt",
+    "ghrah-kernel-node/package.json", "ghrah-kernel-node/pnpm-lock.yaml",
+    "ghrah-kernel-node/src/*.mjs", "ghrah-kernel-node/src/*.mts",
+    "ghrah-kernel-node/test/*.mjs", "ghrah-kernel-node/tools/*.mjs", "ghrah-kernel-node/tools/*.mts",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 chenxya <chenxya@ghrah.org>"
+SPDX-License-Identifier = "Apache-2.0"

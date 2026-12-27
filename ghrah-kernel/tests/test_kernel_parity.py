@@ -140,11 +140,14 @@ def test_replaced_artifact(artifact, change):
         verify(*artifact)
 
 
-@pytest.mark.parametrize("omit", ["--rust-binary", "--rust-receipt", "--rust-receipt-sha256"])
+@pytest.mark.parametrize(
+    "omit", ["--rust-binary", "--rust-receipt", "--rust-receipt-sha256", "--manager-inputs"]
+)
 def test_partial_arguments_never_build_or_fallback(monkeypatch, artifact, omit):
     flags = dict(
         zip(("--rust-binary", "--rust-receipt", "--rust-receipt-sha256"), artifact, strict=True)
     )
+    flags["--manager-inputs"] = "manager"
     flags.pop(omit)
     argv = [
         "kernel_parity.py",
@@ -167,3 +170,23 @@ async def test_different_running_executable_is_reaped(tmp_path):
     with select_target(target), pytest.raises(RuntimeError, match="实际内核映像"):
         await launch_test_kernel()
     assert not target.processes
+
+
+@pytest.mark.parametrize("invalid", ["missing", "wheel", "fixture", "link"])
+def test_reject_manager_inputs(tmp_path, monkeypatch, invalid):
+    wheel = tmp_path / "manager.whl"
+    fixture = tmp_path / "fixture_manifest.py"
+    wheel.write_bytes(b"wheel")
+    fixture.write_bytes(b"fixture")
+    lock = {"wheel": wheel.name, "wheel_sha256": digest(wheel), "fixture_sha256": digest(fixture)}
+    (tmp_path / "manager.lock.json").write_text(json.dumps(lock))
+    monkeypatch.setattr(parity, "CONTRACT", tmp_path)
+    assert parity._manager(tmp_path) == lock
+    if invalid == "missing":
+        wheel.unlink()
+    elif invalid == "link":
+        fixture.symlink_to(fixture.rename(tmp_path / "external"))
+    else:
+        (wheel if invalid == "wheel" else fixture).write_bytes(b"changed")
+    with pytest.raises(RuntimeError, match="管理器输入"):
+        parity._manager(tmp_path)

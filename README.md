@@ -1,0 +1,33 @@
+# ghrah-kernel
+
+本仓维护 [Python 微内核及 SDK](ghrah-kernel/README.zh-CN.md)、[Node SDK](ghrah-kernel-node/package.json)、[共同协议样本](contracts/kernel/vectors-v1.json)、命名服务和双内核联验。Rust 宿主由 ghrah-kernel-rs 独立构建。服务管理器负责安装代的启动输入，发行仓决定使用哪个制品。
+
+## 本地验证
+
+在 Linux x86_64 上使用 Python 3.15.2、uv、Node 26 和 pnpm 12。在仓库根目录运行下列命令。离线环境需先备齐两个锁文件指定的缓存。
+
+```sh
+uv sync --all-packages --locked
+pnpm --dir ghrah-kernel-node install --frozen-lockfile --ignore-scripts
+uv run --all-packages --locked pytest -q -W error ghrah-kernel contracts/kernel
+pnpm --dir ghrah-kernel-node test
+```
+
+[独立交付与进程对照](ghrah-kernel/docs/development.zh-CN.md)介绍如何导出样本、制作 wheel、tgz 和系统包，以及如何用外部 Rust 程序运行进程测试。系统包修订 5 保持 Python 启动方式。SDK 仍沿用原版本号，交付和回放需核对回执中的摘要。
+
+## 跨语言联验
+
+用安装了受验 Python 内核和服务管理器 wheel 的专用解释器运行。下列输入由受信批次提供，包含 wheel 与 tgz 所在目录、安装 Node 包的独立消费工程、Go 探针、Rust 程序与回执、以及记录各项摘要的 SDK 锁。锁的受信摘要应来自交付方签名清单。
+
+```sh
+for backend in python rust; do
+  for mode in threaded nonblocking; do
+    "$PYTHON" -IB scripts/verify_rpc_interop.py \
+      --dist "$DIST" --node "$NODE_PROJECT" --go "$GO_PROBE" \
+      --candidate "$BATCH" --lock "$SDK_LOCK" --lock-sha256 "$SDK_LOCK_SHA256" \
+      --backend "$backend" --mode "$mode" --out "$OUT/$backend-$mode.json"
+  done
+done
+```
+
+旧安装代的兼容性由代内解释器运行 `scripts/verify_kernel_consumers.py` 验证。两种测试共享 [消费者样本](scripts/kernel_consumers)。安装代、Go 探针和受信制品均由调用方显式提供。

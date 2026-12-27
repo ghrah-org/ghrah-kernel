@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import platform
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -35,6 +36,16 @@ def _tree(folder: Path, pattern: str) -> str:
     return hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
 
 
+def _manager(directory: Path) -> dict:
+    """只接受独立管理器交付的 wheel 和同一提交导出的测试夹具。"""
+    lock = json.loads((CONTRACT / "manager.lock.json").read_bytes())
+    for name, key in ((lock["wheel"], "wheel_sha256"), ("fixture_manifest.py", "fixture_sha256")):
+        file = directory / name
+        if file.is_symlink() or not file.is_file() or digest(file) != lock[key]:
+            raise RuntimeError(f"管理器输入缺失或摘要不符 {name}")
+    return lock
+
+
 def _inputs() -> dict:
     lock = json.loads((CONTRACT / "source.lock.json").read_bytes())
     if Path(ghrah_kernel.__file__).resolve().parent != ROOT / "ghrah-kernel/src/ghrah_kernel":
@@ -57,8 +68,6 @@ def _inputs() -> dict:
         "contract_lock": lock,
         "scenarios_sha256": digest(CONTRACT / "scenarios.json"),
         "tests_sha256": _tree(TESTS, "*.py"),
-        "manager_sha256": _tree(ROOT / "ghrah-service-manager/src", "*.py"),
-        "manager_fixture_sha256": digest(ROOT / "ghrah-service-manager/tests/fixture_manifest.py"),
         "names_sha256": digest(ROOT / "ghrah-kernel/component.toml"),
         "uv_lock_sha256": digest(ROOT / "uv.lock"),
     }
@@ -98,8 +107,12 @@ class _Recorder:
                 row["location"] = report.location
 
 
-def _worker(backend: str, out: Path, target: KernelTarget) -> int:
-    sys.path[:0] = [str(TESTS / "integration"), str(ROOT / "ghrah-service-manager/tests")]
+def _worker(backend: str, out: Path, target: KernelTarget, manager: Path) -> int:
+    wheel = manager / _manager(manager)["wheel"]
+    sys.path[:0] = [str(wheel), str(TESTS / "integration")]
+    load_manifest = runpy.run_path(str(manager / "fixture_manifest.py"))["load_manifest"]
+    if not Path(sys.modules["ghrah_service_manager"].__file__).is_relative_to(wheel):
+        raise RuntimeError("管理器没有从受信 wheel 加载")
     from _kernel_observations import observe
     from _kernel_start import startup
 
@@ -123,7 +136,7 @@ def _worker(backend: str, out: Path, target: KernelTarget) -> int:
             raise RuntimeError(f"缺少有效进程或测试阶段记录 {name}")
     target.processes.clear()
     with select_target(target):
-        boot = asyncio.run(startup(target))
+        boot = asyncio.run(startup(target, load_manifest))
     _write(out / f"{backend}-startup.json", {"cases": boot, "processes": target.processes})
     target.processes.clear()
     with select_target(target):
@@ -209,6 +222,7 @@ def main() -> int:
     """只从外部制品运行双端对照。返回 0 全过，1 仍有差异，2 无效。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--manager-inputs", required=True, type=Path)
     parser.add_argument("--rust-binary", required=True, type=Path)
     parser.add_argument("--rust-receipt", required=True, type=Path)
     parser.add_argument("--rust-receipt-sha256", required=True)
@@ -220,6 +234,7 @@ def main() -> int:
     if bool(args.worker) != bool(args.backend):
         parser.error("子任务须绑定一个后端")
     out = args.out.resolve()
+    manager = args.manager_inputs.resolve()
     binary = args.rust_binary.absolute()
     receipt = args.rust_receipt.absolute()
     trusted = args.rust_receipt_sha256
@@ -231,6 +246,7 @@ def main() -> int:
     artifacts = {"python": digest(Path(sys.executable)), "rust": candidate["binary"]["sha256"]}
     inputs = {
         **_inputs(),
+        "manager": _manager(manager),
         "artifacts": artifacts,
         "python": sys.version,
         "rust_receipt_sha256": trusted,
@@ -240,8 +256,9 @@ def main() -> int:
         if inputs != json.loads((out / "inputs.json").read_bytes()):
             raise RuntimeError("子任务输入与父进程不符")
         target = KernelTarget(binary if args.backend == "rust" else None, artifacts[args.backend])
-        worker = _worker if args.worker == "tests" else _probe
-        return worker(args.backend, out, target)
+        if args.worker == "tests":
+            return _worker(args.backend, out, target, manager)
+        return _probe(args.backend, out, target)
     out.mkdir(parents=True, exist_ok=False)
     _write(out / "inputs.json", inputs)
     for backend in artifacts:
@@ -257,6 +274,8 @@ def main() -> int:
                     kind,
                     "--backend",
                     backend,
+                    "--manager-inputs",
+                    str(manager),
                     "--rust-binary",
                     str(binary),
                     "--rust-receipt",
@@ -266,6 +285,8 @@ def main() -> int:
                 ],
                 check=True,
             )
+    if inputs["manager"] != _manager(manager):
+        raise RuntimeError("测试期间管理器输入已变化")
     if verify(binary, receipt, trusted) != candidate or any(
         inputs[k] != v for k, v in _inputs().items()
     ):

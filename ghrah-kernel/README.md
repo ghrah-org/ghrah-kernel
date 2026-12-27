@@ -32,7 +32,7 @@ flowchart TD
 
 In v0.3.0, Init and Service Manager share a process. Kernel runs in a separate process. Service Manager decides when to start, stop, or restart a service based on dependencies and policy. Kernel uses the host operating system to create and reap processes. It ties access rights to the lifetime of each instance.
 
-The [empty-system distribution](../examples/kernel-only/distribution.toml) includes both `ghrah-kernel` and `ghrah-service-manager` but declares no managed services. Init still starts Kernel, checks its identity, and confirms that the initial list of managed instances is empty. At shutdown, Init checks the Kernel report and exit code.
+The `kernel-only` distribution includes both `ghrah-kernel` and `ghrah-service-manager` but declares no managed services. Init still starts Kernel, checks its identity, and confirms that the initial list of managed instances is empty. At shutdown, Init checks the Kernel report and exit code.
 
 ## How Kernel works
 
@@ -79,7 +79,6 @@ The path determines what a future open will find. The handle identifies what the
 
 The following companion pages are reserved for future documentation.
 
-- [Empty-system test distribution](../examples/kernel-only/README.md) — composition, startup, and shutdown checks.
 - [Kernel development guidelines](docs/development.md) — responsibility boundaries and verification requirements.
 - [Kernel ABI design](docs/abi.md) — the interface contract shared by Kernel and its clients.
 - [Kernel mechanisms](docs/mechanisms.md) — how Kernel implements registration, calls, data transfer, and cleanup.

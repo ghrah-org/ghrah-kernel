@@ -32,7 +32,7 @@ flowchart TD
 
 在 v0.3.0 中，Init 与 Service Manager 运行在同一进程，Kernel 运行在独立进程。Service Manager 根据依赖关系和运行策略决定何时启动、停止或重启服务。Kernel 借助宿主操作系统创建和回收进程，将访问权限与具体实例的生命周期关联起来。
 
-[空系统发行版清单](../examples/kernel-only/distribution.toml)同时选入 `ghrah-kernel` 和 `ghrah-service-manager` 两个组件，服务列表却是空的。Init 仍会启动 Kernel，核对其身份，确认初始的受管实例列表为空。停机时，Init 还要检查 Kernel 的停机报告和退出码。
+`kernel-only` 发行版清单同时选入 `ghrah-kernel` 和 `ghrah-service-manager` 两个组件，服务列表却是空的。Init 仍会启动 Kernel，核对其身份，确认初始的受管实例列表为空。停机时，Init 还要检查 Kernel 的停机报告和退出码。
 
 ## Kernel 的工作原理
 
@@ -72,7 +72,6 @@ Kernel 核验数据访问许可，限制传输过程中占用的资源，记录�
 
 开发与交付请先读 Kernel 开发规范，其余链接包含预留入口。
 
-- [空系统测试发行版](../examples/kernel-only/README.zh-CN.md) — 组件组合、启动与停机验证。
 - [Kernel 与 SDK 的独立交付](docs/development.zh-CN.md) — 构建、验证与兼容范围。
 - [Kernel ABI 设计](docs/abi.zh-CN.md) — Kernel 与调用方共同遵守的接口契约。
 - [Kernel 底层机制](docs/mechanisms.zh-CN.md) — 注册、调用、数据交付与资源回收的实现。

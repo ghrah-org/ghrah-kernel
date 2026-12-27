@@ -206,6 +206,23 @@ def main() -> None:
             receipt["node"] = node_sdk(args.node.resolve(), work, output)
         if args.python:
             receipt["kernel"] = python_sdk(args.python.resolve(), work, output, args.development)
+            kernel = receipt["kernel"]
+            build = json.loads((output / "build.json").read_bytes())
+            item = build["archives"]["ghrah-kernel"]
+            recipe = tomllib.loads((args.python / "ghrah/recipe.toml").read_text())
+            receipt["target"] = kernel["target"]
+            receipt["packages"] = {
+                "ghrah-kernel": {
+                    **item,
+                    "version": kernel["version"],
+                    "revision": kernel["revision"],
+                    "requires": recipe["packages"]["ghrah-kernel"].get("requires", []),
+                }
+            }
+            if not args.development:
+                receipt["source"] = receipt["sources"]["python"]
+                if build["sources"]["main"]["commit"] != receipt["source"]:
+                    raise ValueError("系统包与 Python 工程的提交不一致")
         if not args.development:
             for name, path in projects.items():
                 if commit(path) != receipt["sources"][name]:

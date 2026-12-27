@@ -4,7 +4,7 @@
 
 ## 准备输入
 
-在 Linux x86_64 上使用 CPython 3.15.2、uv、mei 0.1.0a2、Bubblewrap、Node 26 和 pnpm 12。把 `python3.15` 和 `mei` 加入 PATH。离线缓存需要覆盖 Python 工程的 `uv-build-constraints.txt` 和 `tools/test-linux-x86_64.txt`、Node 的 `pnpm-lock.yaml` 和 TypeScript 5.9.3。首次准备时可在临时环境用 uv 安装两份依赖清单，在独立 Node 工程用 pnpm 安装冻结依赖并在临时消费工程安装 TypeScript。
+在 Linux x86_64 上使用 CPython 3.15.2、uv、mei 0.1.0a3、Bubblewrap、Node 26 和 pnpm 12。把 `python3.15` 和 `mei` 加入 PATH。离线缓存需要覆盖 Python 工程的 `uv-build-constraints.txt` 和 `tools/test-linux-x86_64.txt`、Node 的 `pnpm-lock.yaml` 和 TypeScript 5.9.3。首次准备时可在临时环境用 uv 安装两份依赖清单，在独立 Node 工程用 pnpm 安装冻结依赖并在临时消费工程安装 TypeScript。
 
 下列命令在源码仓根目录运行。正式交付用干净的 Git 检出。对未提交的变更试构建时，用 `--development` 标记开发快照。
 
@@ -40,10 +40,13 @@ uv run --no-project --offline --python 3.15.2 python -I -B \
 
 ## Linux 原生内核进程对照
 
-在含 Kernel、协议和管理器测试工程的检出中运行。接收方从独立受信批次取得回执摘要。程序和原始回执可以来自同一归档，禁止从待验归档自行推导受信值。程序文件名为 `ghrah-kernel-rs`，须保留回执指定的执行权限。每次指定不存在的输出目录。
+在本仓根目录运行。按 [管理器输入锁](../../contracts/kernel/parity/v1/manager.lock.json) 取得独立管理器的 Linux 修订 14 wheel 和同一提交的 `tests/fixture_manifest.py`，把两个文件直接放入 `$MANAGER_INPUTS`。执行前后均核对摘要，管理器仅供测试进程装配启动输入。
+
+接收方从独立受信批次取得回执摘要。程序和原始回执可以来自同一归档，禁止从待验归档自行推导受信值。程序文件名为 `ghrah-kernel-rs`，须保留回执指定的执行权限。每次指定不存在的输出目录。
 
 ```sh
-uv run --locked python -B ghrah-kernel/tests/kernel_parity.py \
+uv run --all-packages --locked python -B ghrah-kernel/tests/kernel_parity.py \
+  --manager-inputs "$MANAGER_INPUTS" \
   --rust-binary "$BATCH/ghrah-kernel-rs" --rust-receipt "$BATCH/receipt.json" \
   --rust-receipt-sha256 "$RECEIPT_SHA256" --out "$OUT"
 ```

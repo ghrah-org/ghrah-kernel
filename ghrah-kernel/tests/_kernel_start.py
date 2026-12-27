@@ -9,12 +9,12 @@ import copy
 import json
 import secrets
 import subprocess
+from collections.abc import Callable
 from multiprocessing import Pipe
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _kernel_process import KernelTarget, launch_test_kernel
-from fixture_manifest import load_manifest
 
 from ghrah_kernel.client import RpcClient
 from ghrah_kernel.endpoint import AsyncEndpoint
@@ -134,7 +134,7 @@ async def _boot(distribution, root: Path) -> dict:
     return {"version": hello["version"], "names": distribution.names, "exit": process.returncode}
 
 
-async def startup(target: KernelTarget) -> dict:
+async def startup(target: KernelTarget, load_manifest: Callable) -> dict:
     """先跑两个合法样例，再逐项验证错误输入均在就绪前被拒绝。"""
     evidence = {}
     for names in (False, True):

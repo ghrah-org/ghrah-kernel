@@ -225,22 +225,33 @@ async def _exercise(manager, graph, work, pid, args):
         image = proc / "exe"
         assert image.samefile(expected) and digest(image) == digest(Path(expected))
         images[name] = dict(pid=child, exe=str(image.resolve()), sha256=digest(image))
-    before = await client.stats()
+    resources = ("handles", "objects", "invocations", "inflight", "sessions_active", "domains_live")
+    fd_dir = Path(f"/proc/{images['go']['pid']}/fd")
+
+    async def stable_sample(expected=None):
+        # 就绪调用刚结束时引用尚未关闭，Go 探针扫描目录也会短暂打开文件。
+        # 等待连续三次相同的空闲快照，复核时每次都须精确等于原基线。
+        previous = None
+        repeats = 0
+        async with asyncio.timeout(2):
+            while True:
+                stats = await client.stats()
+                sample = ({k: stats[k] for k in resources}, len(list(fd_dir.iterdir())))
+                idle = stats["invocations"] == stats["inflight"]
+                if idle and (expected is None or sample == expected):
+                    repeats = repeats + 1 if sample == previous else 1
+                    if repeats == 3:
+                        return stats, sample
+                else:
+                    repeats = 0
+                previous = sample
+                await asyncio.sleep(0.007)
+
+    before, baseline = await stable_sample()
     (work / "start").touch()
     order = await _read(work / "order.json")
-
-    def fds():
-        return len(list(Path(f"/proc/{images['go']['pid']}/fd").iterdir()))
-
-    start = fds()
     go = await _go(work, order)
-    resources = ("handles", "objects", "invocations", "inflight", "sessions_active", "domains_live")
-    async with asyncio.timeout(2):
-        while True:
-            after = await client.stats()
-            if all(after[k] == before[k] for k in resources) and fds() == start:
-                break
-            await asyncio.sleep(0.01)
+    after, final = await stable_sample(baseline)
     edges = after["rpc_dependencies"]
     assert edges["active"] == 0 and edges["rejected"] == edges["withdrawn"] == 1, edges
     return dict(
@@ -248,7 +259,7 @@ async def _exercise(manager, graph, work, pid, args):
         order=order,
         go=go,
         dependencies=edges,
-        go_fds=[start, fds()],
+        go_fds=[baseline[1], final[1]],
         resources={k: [before[k], after[k]] for k in resources},
     )
 

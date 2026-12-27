@@ -11,10 +11,13 @@ import json
 import os
 import platform
 import runpy
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
+from zipfile import ZipFile
 
 import pytest
 from _kernel_artifact import verify
@@ -108,10 +111,9 @@ class _Recorder:
 
 
 def _worker(backend: str, out: Path, target: KernelTarget, manager: Path) -> int:
-    wheel = manager / _manager(manager)["wheel"]
-    sys.path[:0] = [str(wheel), str(TESTS / "integration")]
+    sys.path[:0] = [str(manager), str(TESTS / "integration")]
     load_manifest = runpy.run_path(str(manager / "fixture_manifest.py"))["load_manifest"]
-    if not Path(sys.modules["ghrah_service_manager"].__file__).is_relative_to(wheel):
+    if not Path(sys.modules["ghrah_service_manager"].__file__).is_relative_to(manager):
         raise RuntimeError("管理器没有从受信 wheel 加载")
     from _kernel_observations import observe
     from _kernel_start import startup
@@ -257,7 +259,15 @@ def main() -> int:
             raise RuntimeError("子任务输入与父进程不符")
         target = KernelTarget(binary if args.backend == "rust" else None, artifacts[args.backend])
         if args.worker == "tests":
-            return _worker(args.backend, out, target, manager)
+            # 管理器按文件路径读取包内 JSON Schema。只展开已核验的私有副本。
+            with TemporaryDirectory() as directory:
+                root = Path(directory)
+                for name in (inputs["manager"]["wheel"], "fixture_manifest.py"):
+                    shutil.copyfile(manager / name, root / name)
+                lock = _manager(root)
+                with ZipFile(root / lock["wheel"]) as wheel:
+                    wheel.extractall(root)
+                return _worker(args.backend, out, target, root)
         return _probe(args.backend, out, target)
     out.mkdir(parents=True, exist_ok=False)
     _write(out / "inputs.json", inputs)

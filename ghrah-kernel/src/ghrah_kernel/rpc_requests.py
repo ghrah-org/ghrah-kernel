@@ -7,6 +7,7 @@
 import hashlib
 import mmap
 import os
+import sys
 import time
 from contextlib import closing, suppress
 
@@ -87,7 +88,9 @@ async def _exchange(rpc, operation, **meta):
 def _windows(fd: int, size: int, window: int, deadline: float | None, *, write: bool):
     """逐窗映射定长快照。页对齐前缀不交给编解码器，推进前先关闭当前窗。"""
     try:
-        if os.fstat(fd).st_size != size:
+        if sys.platform == "win32":
+            from .windows_mapping import MappingView
+        elif os.fstat(fd).st_size != size:
             raise RequestError("PROTOCOL_ERROR")
         access = mmap.ACCESS_WRITE if write else mmap.ACCESS_READ
         for start in range(0, size, window):
@@ -95,15 +98,20 @@ def _windows(fd: int, size: int, window: int, deadline: float | None, *, write: 
                 raise RequestError("TIMED_OUT")
             skip = start % mmap.ALLOCATIONGRANULARITY
             length = min(window, size - start)
-            with (
-                mmap.mmap(
-                    fd, skip + length, access=access, offset=start - skip, trackfd=False
-                ) as region,
-                memoryview(region)[skip:] as view,
-            ):
+            region = (
+                MappingView(fd, skip + length, write=write, offset=start - skip)
+                if sys.platform == "win32"
+                else mmap.mmap(fd, skip + length, access=access, offset=start - skip, trackfd=False)
+            )
+            with region, memoryview(region)[skip:] as view:
                 yield start, view
     finally:
-        os.close(fd)
+        if sys.platform == "win32":
+            from .windows_mapping import close_handle
+
+            close_handle(fd)
+        else:
+            os.close(fd)
 
 
 def _write(fd: int, body: bytes, window: int, deadline: float | None) -> None:

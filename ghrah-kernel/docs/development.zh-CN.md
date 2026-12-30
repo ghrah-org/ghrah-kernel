@@ -28,11 +28,27 @@ uv run --no-project --offline --python 3.15.2 python -I -B \
 | 能力 | Python Kernel 与 SDK 0.1.0a0 | Node SDK 0.1.0-alpha.0 |
 | --- | --- | --- |
 | mechanism-e1 帧与普通内联 RPC | 编解码、真实调用 | 编解码、Caller 调用，Provider 端口测试 |
-| shared_mapping v1 | Linux 上协商并交接共享映射 | 校验帧与契约，未启用共享映射传输 |
-| rpc_payload v1 | 校验协商、正文引用和错误样本 | 校验引用，拒绝未协商的请求和结果 |
+| shared_mapping v1 | Linux、macOS 和 Windows 的受管进程协商共享映射 | 校验帧与契约，未启用共享映射传输 |
+| rpc_payload v1 | 按句柄和动作预算分别切换请求与结果 | 校验引用，拒绝未协商的请求和结果 |
 | 类型 | wheel 保留 Python 源码内类型标注 | ESM 根入口随 tgz 提供 TypeScript 声明 |
 
 以上联合验收覆盖 Linux x86_64 上的 Python 实现。其他内核后端和原生平台需要独立验收。Node 包通过本地 tgz 安装，保留私有包设置。
+
+## 受管 Python 进程的共享映射
+
+[Python 宿主补充契约](../../contracts/kernel/shared-mapping/v1/python-hosts.json)列出三个本地后端。跨语言 v1 向量仍使用原 Linux 样本，帧字段和版本保持兼容。Rust 宿主和 Node SDK 的支持范围不变。
+
+内核使用 `GHRAH_SHARED_MAPPING=1` 开启正式协议。调用端须同时声明 `accept_shared_mapping=True` 和所需的 `rpc_payload_directions`，提供端通过 `rpc_payload_actions` 按动作声明方向。核对握手中的后端、接纳代和打开句柄回执中的 `mapped_directions`。编码后恰好放得下的正文仍内联，超过两跳预算中较小的一个才使用映射。未协商的方向保留原帧上限。提交回执丢失时只能查询原调用。
+
+- Linux 继续原地封印 memfd。macOS 通过私有 Unix 套接字核对用户、进程和令牌，交付已经删除路径的文件描述符。Windows 通过命名管道核对目标进程后复制受限 Section 句柄。
+- macOS 和 Windows 将有效前缀复制到独立只读快照，冻结结束后重新核对授权。复制期间会同时占用暂存和快照空间。SDK 在视图存活期间持有文件描述符或 Section 句柄。自行释放锁或绕开 SDK 单独保留原生视图超出租约证明范围。
+- 单独设置 `GHRAH_WINDOWS_MAPPING=1` 保留 Windows 旧窗口。正式协议启用时，只有显式设置 `GHRAH_SHARED_MAPPING_LEGACY=1` 才同时接纳旧端。macOS 和 Windows 只向受管端开放窗口。
+
+在各原生平台执行下列测试。Linux 另测非阻塞端点，Windows 使用原生命名管道与受管子进程。跨平台模拟只覆盖可复用的逻辑。
+
+```sh
+uv run --all-packages --locked pytest -q -W error ghrah-kernel/tests/test_mapping_backends.py ghrah-kernel/tests/integration/test_rpc_payload_process.py ghrah-kernel/tests/test_windows_mapping.py
+```
 
 ## 相关文档
 

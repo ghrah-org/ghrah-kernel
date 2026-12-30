@@ -12,7 +12,7 @@ from test_mapping_capacity import _wait_for_stat
 from test_shared_mapping import _PATH, WINDOW_BYTES, mount_mapping, pending
 
 from ghrah_kernel.client import RemoteError
-from ghrah_kernel.mapping_contract import MAPPING_VERSION, OPERATIONS, SHARED_MAPPING
+from ghrah_kernel.mapping_contract import MAPPING_VERSION, OPERATIONS, SHARED_MAPPING, local_backend
 
 CONTRACT = load()["mapping/contract"]
 
@@ -26,7 +26,7 @@ def test_python_operations_match_the_common_contract():
     }
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="首批协商后的实际交接在 Linux 验收")
+@pytest.mark.skipif(sys.platform not in ("linux", "darwin"), reason="Unix 受管进程")
 async def test_opt_in_authentication_and_explicit_snapshot_controls():
     async with open_service_chain(kernel_env={"GHRAH_SHARED_MAPPING": "1"}) as host:
         await mount_mapping(host)
@@ -41,7 +41,7 @@ async def test_opt_in_authentication_and_explicit_snapshot_controls():
         assert await probe({"mapping_capabilities": True}) == {
             "role": "reader",
             "version": 1,
-            "backend": "linux-memfd",
+            "backend": local_backend(),
             "admission_generation": policy["admission_generation"],
             "modes": contract["modes"],
             **contract["defaults_linux"],

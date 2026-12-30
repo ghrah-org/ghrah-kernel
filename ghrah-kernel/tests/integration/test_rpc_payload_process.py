@@ -11,9 +11,13 @@ import pytest
 from _runtime_host import open_runtime
 
 from ghrah_kernel.client import RemoteError
+from ghrah_kernel.mapping_contract import local_backend
+
+MODES = ["threaded", "nonblocking"] if sys.platform == "linux" else ["threaded"]
+requires_mapping = pytest.mark.skipif(local_backend() is None, reason="需要共享映射后端")
 
 
-@pytest.mark.parametrize("mode", ["threaded", "nonblocking"])
+@pytest.mark.parametrize("mode", MODES)
 async def test_wait_delivery_preserves_execution_across_frame_boundary(mode, monkeypatch, capfd):
     monkeypatch.setenv("GHRAH_KERNEL_IPC", mode)
     async with open_runtime() as host:
@@ -71,7 +75,7 @@ async def test_call_exception_retains_receipt_after_close():
         await client.close(handle)
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="受管普通调用的首个预算后端为 Linux")
+@requires_mapping
 async def test_managed_negotiation_attenuation_and_generation_change(monkeypatch):
     monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
     monkeypatch.setenv("GHRAH_SHARED_MAPPING_LEGACY", "0")
@@ -104,8 +108,8 @@ async def test_managed_negotiation_attenuation_and_generation_change(monkeypatch
         await client.close(handle)
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux memfd")
-@pytest.mark.parametrize("mode", ["threaded", "nonblocking"])
+@requires_mapping
+@pytest.mark.parametrize("mode", MODES)
 async def test_managed_mapped_results(monkeypatch, mode):
     monkeypatch.setenv("GHRAH_KERNEL_IPC", mode)
     monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
@@ -117,6 +121,7 @@ async def test_managed_mapped_results(monkeypatch, mode):
         created = 0
         for i, size in enumerate((64000, 65300, 70003, 42)):
             result = await client.call(handle, "outbound", {"result_bytes": size})
+            assert result["hello"]["backend"] == local_backend()
             assert result["hello"]["mapped_directions"] == ["request", "result"]
             assert result["delivery"] == result["again"] == "DELIVERED", result
             assert result["same"] and result["stable"] and result["size"] == size
@@ -134,7 +139,7 @@ async def test_managed_mapped_results(monkeypatch, mode):
         await client.close(handle)
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux memfd")
+@requires_mapping
 @pytest.mark.parametrize(
     ("fault", "status"),
     [("ttl", "RESULT_EXPIRED"), ("revoke", "REVOKED"), ("quota", "MAPPING_QUOTA_EXCEEDED")],
@@ -170,7 +175,7 @@ async def test_frozen_result_failure_preserves_execution(monkeypatch, fault, sta
         await client.close(handle)
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux memfd")
+@requires_mapping
 async def test_close_stops_next_window_without_reusing_a_held_view(monkeypatch):
     monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
     monkeypatch.setenv("GHRAH_MAPPING_WINDOW_BYTES", "16384")
@@ -198,8 +203,8 @@ async def test_close_stops_next_window_without_reusing_a_held_view(monkeypatch):
         await client.close(handle)
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux memfd")
-@pytest.mark.parametrize("mode", ["threaded", "nonblocking"])
+@requires_mapping
+@pytest.mark.parametrize("mode", MODES)
 async def test_alternate_request_and_result_representations(monkeypatch, mode):
     monkeypatch.setenv("GHRAH_KERNEL_IPC", mode)
     monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
@@ -231,7 +236,7 @@ async def test_alternate_request_and_result_representations(monkeypatch, mode):
         await client.close(handle)
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux memfd")
+@requires_mapping
 @pytest.mark.parametrize("fault", ["cancel", "revoke", "corrupt", "repeat", "quota"])
 async def test_request_commit_and_execution_evidence(monkeypatch, fault):
     monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
@@ -276,7 +281,7 @@ async def test_request_commit_and_execution_evidence(monkeypatch, fault):
         await client.close(handle)
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux memfd")
+@requires_mapping
 async def test_request_uses_negotiated_boundary(monkeypatch):
     monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
     async with open_runtime(rpc_payload="results") as host:
@@ -290,7 +295,7 @@ async def test_request_uses_negotiated_boundary(monkeypatch):
         await client.close(handle)
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux memfd")
+@requires_mapping
 async def test_disable_during_request_keeps_live_writer_charged(monkeypatch):
     monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
     monkeypatch.setenv("GHRAH_MAPPING_OBJECTS", "1")

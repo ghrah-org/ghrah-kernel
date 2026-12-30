@@ -4,7 +4,6 @@
 
 """普通调用的版本协商、真实 E1 尺寸与旧端互通。"""
 
-import sys
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -26,6 +25,7 @@ from ghrah_kernel.kernel.rpc_payload import (
 from ghrah_kernel.kernel.runtime import Kernel
 from ghrah_kernel.kernel.tables import KernelFault, ObjectRecord, Scheme
 from ghrah_kernel.kernel_client import KernelClient
+from ghrah_kernel.mapping_contract import local_backend
 from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.protocol import Envelope, ErrorRecord, decode_envelope, encode_envelope
 from ghrah_kernel.provider import Provider, ProviderResult
@@ -204,11 +204,17 @@ async def test_impersonated_reference_never_dispatches_to_handler():
     assert not calls
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="受管普通调用的首个预算后端为 Linux")
+@pytest.mark.skipif(local_backend() is None, reason="需要共享映射后端")
 async def test_narrowed_handle_and_tight_second_hop_preserve_old_inline_calls(monkeypatch):
     monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
     kernel = Kernel()
-    session = kernel._new_session("service", "d1", "caller", False, payload_offer=SPEC["caller"])
+    session = kernel._new_session(
+        "service",
+        "d1",
+        "caller",
+        False,
+        payload_offer={**SPEC["caller"], "backends": [local_backend()]},
+    )
     obj = ObjectRecord("o", "s", "p")
     scheme = Scheme(
         "s",

@@ -11,6 +11,7 @@ import os
 import sys
 from contextlib import suppress
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from ..context import ProviderContext
 from ..mapping import (
@@ -26,9 +27,12 @@ from ..mapping_contract import (
 from .mapping_budget import MappingBudget
 from .mapping_policy import Admission, MappingPolicy
 from .mapping_protocol import MappingProtocol, reader_capabilities
-from .mapping_settlement import Holding, MappingSettlement
+from .mapping_settlement import Holding, MappingSettlement, publish
 from .rpc_results import Frozen
 from .tables import Domain, Handle, KernelFault, Session
+
+if TYPE_CHECKING:
+    from ..darwin_mapping import File
 
 
 @dataclass(slots=True)
@@ -37,7 +41,7 @@ class Grant:
     session: Session
     source: Handle
     domain: Domain
-    host_handle: int
+    host_handle: int | File
     admission: Admission
     mode: str | None = None
     deadline: float = math.inf
@@ -56,23 +60,28 @@ class Mappings:
     def __init__(self, kernel):
         self.kernel = kernel
         self.pending: dict[tuple[str, int], Grant] = {}
-        trial_requested = os.getenv("GHRAH_SHARED_MAPPING") == "1"
-        self.shared_enabled = (
-            sys.platform == "linux" and trial_requested and os.path.isdir("/proc/self/fd")
+        formal = os.getenv("GHRAH_SHARED_MAPPING") == "1"
+        self.shared_enabled = formal and (
+            sys.platform in ("darwin", "win32")
+            or (sys.platform == "linux" and os.path.isdir("/proc/self/fd"))
         )
         self.budget = MappingBudget(
             self.shared_enabled, on_release=kernel.processes.schedule_collection
         )
         self.protocol = MappingProtocol(self)
         self.settlement = MappingSettlement(self.budget, self.protocol.settled)
-        legacy_default = "0" if trial_requested else "1"
+        legacy_default = "0" if formal else "1"
         self.legacy_enabled = os.getenv("GHRAH_SHARED_MAPPING_LEGACY", legacy_default) == "1"
-        self.windows = sys.platform == "win32" and os.getenv("GHRAH_WINDOWS_MAPPING") == "1"
+        self.managed_only = sys.platform in ("darwin", "win32")
         self.host = None
-        if self.windows:
+        if sys.platform == "win32" and (formal or os.getenv("GHRAH_WINDOWS_MAPPING") == "1"):
             from .. import windows_mapping
 
             self.host = windows_mapping
+        elif sys.platform == "darwin":
+            from .. import darwin_mapping
+
+            self.host = darwin_mapping
         elif sys.platform == "linux":
             from .. import linux_mapping
 
@@ -90,7 +99,7 @@ class Mappings:
         return (
             self.legacy_enabled
             and self.host is not None
-            and (not self.windows or (session is not None and session.domain_id is not None))
+            and (not self.managed_only or (session is not None and session.domain_id is not None))
             and (session is None or SHARED_MAPPING not in session.hello)
         )
 
@@ -263,8 +272,8 @@ class Mappings:
         action, capacity, offset = meta["action"], meta["capacity"], meta.get("offset", 0)
         mode, version = meta.get("mapping_mode"), meta.get("version")
         transfer = meta.get("mapping_transfer")
-        if self.windows and mode is None:
-            raise KernelFault("NOT_SUPPORTED", "Windows 共享映射要求正式扩展")
+        if self.managed_only and mode is None:
+            raise KernelFault("NOT_SUPPORTED", "当前宿主要求显式指定映射模式")
         if not isinstance(action, str) or action not in source.actions:
             raise KernelFault("ACCESS_DENIED", "句柄不允许该映射动作")
         if scheme.domain_id is None:
@@ -427,24 +436,18 @@ class Mappings:
     async def freeze(self, grant: Grant, length: int) -> None:
         grant.freezing = True
         try:
-            published = await self.host.freeze(grant.host_handle, length)
+            holding = self.settlement.holdings.get(grant.reference)
+            grant.host_handle = await publish(
+                self.host, grant.host_handle, length, holding, lambda: self.check(grant)
+            )
         except OSError as exc:
             if exc.errno == errno.EBUSY:
                 raise KernelFault("MAPPING_UNAVAILABLE", "Provider 未释放可写视图") from exc
             raise
         finally:
             grant.freezing = False
-            if grant.fault is not None:
+            if grant.fault is not None and holding is None:
                 self.budget.release(grant.reference)
-        try:
-            self.check(grant)
-        except KernelFault:
-            if self.windows:
-                self.host.close_handle(published)
-            raise
-        if self.windows:
-            self.host.close_handle(grant.host_handle)
-            grant.host_handle = published
 
     @staticmethod
     def valid_version(version):

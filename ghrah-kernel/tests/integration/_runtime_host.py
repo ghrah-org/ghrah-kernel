@@ -149,6 +149,11 @@ async def open_runtime(
         "peer": directory.bind(U2.ref, "s2"),
     }
     records.extend(extra_launches)
+    if os.name == "nt":
+        async with _windows_host(records, bindings) as host:
+            await _start(host, assemble, hello)
+            yield host
+        return
     pairs = [Pipe(duplex=True) for _ in range(3)]
     tokens = [secrets.token_hex(16) for _ in pairs]
     clients = [KernelClient(RpcClient(AsyncEndpoint(MessageConnection(pair[0])))) for pair in pairs]
@@ -190,19 +195,7 @@ async def open_runtime(
             for _, child in pairs:
                 child.close()
             host = RuntimeHost(clients, process, tokens)
-            await host.control.hello(tokens[0], requires_ns_root=False)
-            if assemble:
-                await host.start("names", "namespace")
-                for key in ("one", "two", "restricted", "agent"):
-                    await host.start(key)
-                await host.mount("s1", "/service", "one", "n1")
-                await host.mount("s2", "/service", "two", "n2")
-                await host.mount("s1", "/agent", "agent", "n2")
-                await host.mount("s2", "/agent", "agent", "n2")
-                await host.mount("s1", "/restricted", "restricted", "n2")
-            if hello:
-                await host.observer.hello(tokens[1])
-                await host.peer.hello(tokens[2])
+            await _start(host, assemble, hello)
             yield host
         finally:
             for _, child in pairs:
@@ -225,3 +218,56 @@ async def open_runtime(
                     assert not host.final_report["errors"]
                     assert all(x["reaped"] for x in host.final_report["domains"])
                     assert host.final_report["stats"]["domains_live"] == 0
+
+
+async def _start(host, assemble, hello):
+    await host.control.hello(host.tokens[0], requires_ns_root=False)
+    if assemble:
+        await host.start("names", "namespace")
+        for key in ("one", "two", "restricted", "agent"):
+            await host.start(key)
+        await host.mount("s1", "/service", "one", "n1")
+        await host.mount("s2", "/service", "two", "n2")
+        await host.mount("s1", "/agent", "agent", "n2")
+        await host.mount("s2", "/agent", "agent", "n2")
+        await host.mount("s1", "/restricted", "restricted", "n2")
+    if hello:
+        await host.observer.hello(host.tokens[1])
+        await host.peer.hello(host.tokens[2])
+
+
+@asynccontextmanager
+async def _windows_host(records, bindings):
+    """用原生命名管道接入内核，服务和调用方仍为独立受管进程。"""
+    from contextlib import ExitStack
+
+    from ghrah_kernel.kernel.runtime import Kernel
+    from ghrah_kernel.launch import LaunchCatalog
+    from ghrah_kernel.windows_pipe import PipeMessages, connect_pipe, pipe_address, pipe_listener
+
+    records = [
+        replace(item, environment=(*item.environment, ("PYTHONPATH", str(Path(__file__).parent))))
+        for item in records
+    ]
+    kernel = Kernel(launch_catalog=LaunchCatalog(tuple(records)))
+    tokens = [secrets.token_hex(16) for _ in bindings]
+    clients = []
+    with ExitStack() as stack:
+        try:
+            for (name, binding), token in zip(bindings.items(), tokens, strict=True):
+                address = pipe_address()
+                server = stack.enter_context(pipe_listener(address))
+                client = stack.enter_context(connect_pipe(address))
+                server.accept(timeout=1000)
+                role = "bootstrap" if name == "control" else "observer"
+                kernel.attach_caller(PipeMessages(server), token, role, **asdict(binding))
+                clients.append(KernelClient(RpcClient(AsyncEndpoint(PipeMessages(client)))))
+            host = RuntimeHost(clients, None, tokens)
+            yield host
+            await host.control.shutdown()
+        finally:
+            await asyncio.gather(*(client.aclose() for client in clients))
+            await kernel.aclose()
+        host.final_report = kernel.report()
+        assert not kernel.errors
+        assert host.final_report["stats"]["domains_live"] == 0

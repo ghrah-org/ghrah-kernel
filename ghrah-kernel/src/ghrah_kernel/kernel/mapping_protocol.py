@@ -239,7 +239,7 @@ def reader_capabilities(mappings, session, offered: object) -> dict:
     if not (
         mappings.shared_enabled
         and mappings.policy.state == "enabled"
-        and backend == "linux-memfd"
+        and backend is not None
         and session.domain_id is not None
         and MAPPING_VERSION in offer["versions"]
         and backend in offer["backends"]

@@ -12,11 +12,12 @@ from uuid import uuid4
 
 from ..rpc_payload import MAX_SEQUENCE, REFERENCE, REQUESTS, VERSION
 from .mapping_policy import Admission
-from .mapping_settlement import Holding
+from .mapping_settlement import Holding, publish
 from .rpc_payload import active
 from .tables import Invocation, KernelFault, Session
 
 if TYPE_CHECKING:
+    from ..darwin_mapping import File
     from .runtime import Kernel
 
 
@@ -25,8 +26,8 @@ class Upload:
     admission: Admission
     domain_id: str
     ref: dict
-    fd: int
-    lease: object
+    host_handle: int | File
+    holding: Holding
     offer: object
     ready: asyncio.Event = field(default_factory=asyncio.Event)
     wrote: bool = False
@@ -36,7 +37,7 @@ class Upload:
 
 
 class Requests:
-    """预算与共享映射共用。Kernel 不映射、不拼接、不解码正文。"""
+    """预算与共享映射共用。正文的冻结由宿主后端负责，内核不解码正文。"""
 
     def __init__(self, kernel: Kernel):
         self.kernel = kernel
@@ -138,7 +139,7 @@ class Requests:
             fd = mappings.host.allocate(size)
             lease = mappings.host.Lease(fd)
             offer = mappings.host.Offer()
-            upload = Upload(admission, domain.domain_id, ref, fd, lease, offer)
+            upload = Upload(admission, domain.domain_id, ref, fd, Holding(lease, None), offer)
             result = self.kernel.calls.invoke(session, request, upload=upload)
         except BaseException as exc:
             if offer is not None:
@@ -155,7 +156,7 @@ class Requests:
         call = self.kernel.invocations[key]
         self.pending[key] = call
         self.created += 1
-        mappings.settlement.holdings[token] = Holding(lease, None)
+        mappings.settlement.holdings[token] = upload.holding
         upload.expiry = asyncio.get_running_loop().call_at(expires, self._expire, call)
         return {
             **result,
@@ -178,7 +179,7 @@ class Requests:
         domain = self.kernel.processes.get(call.owner.domain_id if write else upload.domain_id)
 
         def delivered():
-            upload.lease.stop_sending()
+            upload.holding.lease.stop_sending()
             if write:
                 upload.wrote = True
             else:
@@ -190,7 +191,7 @@ class Requests:
                 task.exception()
 
         try:
-            fd = upload.lease.prepare(write=write)
+            fd = upload.holding.lease.prepare(write=write)
             task = upload.offer.arm(
                 fd, domain.process, lambda: self.check(call), delivered, write=write
             )
@@ -208,13 +209,24 @@ class Requests:
             raise KernelFault("STALE_REFERENCE", "请求版本无效")
         if meta["operation"] == "rpc_commit" and not upload.ready.is_set():
             self.check(call)
-            if not upload.wrote or not upload.lease.released():
+            if not upload.wrote or not upload.holding.lease.released():
                 raise KernelFault("MAPPING_WINDOW_BUSY", "写端尚未归还")
             mappings = self.kernel.mappings
             try:
-                await mappings.host.freeze(upload.fd, upload.ref["length"])
+                offer = mappings.host.Offer()
+                try:
+                    upload.host_handle = await publish(
+                        mappings.host,
+                        upload.host_handle,
+                        upload.ref["length"],
+                        upload.holding,
+                        lambda: self.check(call),
+                    )
+                except BaseException:
+                    offer.close()
+                    raise
                 upload.offer.close()
-                upload.offer = mappings.host.Offer()
+                upload.offer = offer
             except OSError as exc:
                 raise mappings.host_fault("请求冻结", exc) from exc
             upload.expiry.cancel()
@@ -262,7 +274,7 @@ class Requests:
             upload.expiry.cancel()
         upload.offer.close()
         mappings = self.kernel.mappings
-        mappings.host.close_handle(upload.fd)
+        mappings.host.close_handle(upload.host_handle)
         mappings.settlement.close(upload.ref["reference"], "request_closed")
 
     def prune(self) -> None:

@@ -37,7 +37,7 @@ to = "services/names.toml"
 
 [packages.ghrah-kernel]
 version = "0.1.0-alpha.0"
-revision = 5
+revision = 8
 summary = "微内核与命名服务"
 license = "Apache-2.0"
 maintainers = ["ghrah"]

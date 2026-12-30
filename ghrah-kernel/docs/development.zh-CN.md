@@ -4,7 +4,7 @@
 
 ## 准备输入
 
-在 Linux x86_64 上使用 CPython 3.15.2、uv、mei 0.1.0a3、Bubblewrap、Node 26 和 pnpm 12。把 `python3.15` 和 `mei` 加入 PATH。离线缓存需要覆盖 Python 工程的 `uv-build-constraints.txt` 和 `tools/test-linux-x86_64.txt`、Node 的 `pnpm-lock.yaml` 和 TypeScript 5.9.3。首次准备时可在临时环境用 uv 安装两份依赖清单，在独立 Node 工程用 pnpm 安装冻结依赖并在临时消费工程安装 TypeScript。
+在 Linux x86_64 上使用 CPython 3.15.2、uv、mei、MXC 1.3.0 的 `lxc-exec`、Bubblewrap、Node 26 和 pnpm 12。把 `python3.15`、`mei` 和 `lxc-exec` 加入 PATH。离线缓存需要覆盖 Python 工程的 `uv-build-constraints.txt` 和 `tools/test-linux-x86_64.txt`、Node 的 `pnpm-lock.yaml` 和 TypeScript 5.9.3。首次准备时可在临时环境用 uv 安装两份依赖清单，在独立 Node 工程用 pnpm 安装冻结依赖并在临时消费工程安装 TypeScript。
 
 下列命令在源码仓根目录运行。正式交付用干净的 Git 检出。对未提交的变更试构建时，用 `--development` 标记开发快照。
 

@@ -13,13 +13,14 @@ import tomllib
 from pathlib import Path
 from zipfile import ZipFile
 
+TARGET = "linux-x86_64"
 VECTORS = "kernel-vectors-v1.json"
 # 同版本同修订只接收与既有发行版完全相同的归档。
 PUBLISHED = {
     (
         "0.1.0-alpha.0",
         4,
-        "linux-x86_64",
+        TARGET,
     ): "553137f71d0c9d0a40aea1676e784151f4015ae0f374b60f9db5c3ae97221427",
 }
 
@@ -63,7 +64,7 @@ def python_sdk(project: Path, work: Path, output: Path, development: bool) -> di
     """用 mei 的隔离构建产出系统包，再从 wheel 验收命名服务和 SDK。"""
     staging = work / "pack"
     flags = ["--development"] if development else []
-    run(work, "mei", "recipe", "build", project, "--out", staging, *flags)
+    run(work, "mei", "recipe", "build", project, "--target", TARGET, "--out", staging, *flags)
     build = json.loads((staging / "build.json").read_bytes())
     spec = tomllib.loads((project / "ghrah/recipe.toml").read_text())["packages"]["ghrah-kernel"]
     pyproject = tomllib.loads((project / "pyproject.toml").read_text())["project"]

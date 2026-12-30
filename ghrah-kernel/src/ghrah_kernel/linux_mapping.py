@@ -64,7 +64,7 @@ class Lease:
             os.close(self.sending)
             self.sending = None
 
-    def released(self) -> bool:
+    def released(self, *, closed: bool = False) -> bool:
         """从独立文件描述探测交付租约是否已解除。"""
         try:
             fcntl.flock(self.observer, fcntl.LOCK_EX | fcntl.LOCK_NB)

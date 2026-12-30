@@ -61,11 +61,55 @@ def allocate(capacity: int) -> int:
     return _checked(_section(_INVALID, None, _PAGE_READWRITE, upper, lower, None))
 
 
+_query = ctypes.WinDLL("ntdll").NtQueryObject
+_query.argtypes = (_H, _D, _P, _D, _P)
+_query.restype = wintypes.LONG
+
+
+def _duplicate(handle: int) -> int:
+    process = _winapi.GetCurrentProcess()
+    return _winapi.DuplicateHandle(
+        process, handle, process, 0, False, _winapi.DUPLICATE_SAME_ACCESS
+    )
+
+
+class Lease:
+    """按 Section 的实际句柄数跟踪受管端及其复制的句柄。"""
+
+    def __init__(self, handle: int):
+        self.observer = _duplicate(handle)
+
+    def prepare(self, *, write: bool) -> int:
+        """交接时由受管进程对象复制最小权限句柄。"""
+        return self.observer
+
+    def stop_sending(self) -> None:
+        """管道直接复制句柄，内核无需另持发送引用。"""
+
+    def released(self, *, closed: bool = False) -> bool:
+        """查询失败时继续计费。关闭后只剩观察句柄，冻结前另有暂存句柄。"""
+        # ObjectBasicInformation 的 PUBLIC_OBJECT_BASIC_INFORMATION.HandleCount。
+        info = (_D * 14)()
+        if _query(self.observer, 0, info, ctypes.sizeof(info), None) != 0:
+            return False
+        return info[2] == (1 if closed else 2)
+
+    def close(self) -> None:
+        """释放观察句柄。"""
+        close_handle(self.observer)
+
+
 class MappingView:
     """通过缓冲区协议追踪视图与派生切片的生命周期。"""
 
-    def __init__(self, handle: int, length: int, *, write: bool):
-        self._pointer = _checked(_map(handle, _MAP_WRITE if write else _MAP_READ, 0, 0, length))
+    def __init__(
+        self, handle: int, length: int, *, write: bool, offset: int = 0, retain: bool = False
+    ):
+        upper, lower = divmod(offset, 1 << 32)
+        self._pointer = _checked(
+            _map(handle, _MAP_WRITE if write else _MAP_READ, upper, lower, length)
+        )
+        self._lease = _duplicate(handle) if retain else None
         self._length, self._write, self._exports = length, write, 0
 
     def __buffer__(self, flags: int) -> memoryview:
@@ -93,11 +137,16 @@ class MappingView:
         if self._pointer:
             _checked(_unmap(self._pointer))
             self._pointer = None
+            if self._lease is not None:
+                close_handle(self._lease)
+                self._lease = None
 
     def __del__(self):
         pointer = getattr(self, "_pointer", None)
         if pointer:
             _unmap(pointer)
+        if getattr(self, "_lease", None) is not None:
+            close_handle(self._lease)
 
 
 def _publish(staging: int, length: int) -> int:

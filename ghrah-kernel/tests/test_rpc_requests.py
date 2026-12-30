@@ -85,7 +85,7 @@ async def test_reject_before_receiving_descriptor(monkeypatch, change, code):
     receive.assert_not_awaited()
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux memfd")
+@pytest.mark.skipif(sys.platform not in ("linux", "darwin"), reason="需要 Unix 文件描述符")
 def test_unaligned_request_windows_release_each_view_and_reject_truncation():
     body = ("字" * 8001 + "  ").encode()
     with tempfile.TemporaryFile() as stream:

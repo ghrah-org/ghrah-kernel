@@ -1,0 +1,17 @@
+{
+  "profile": "python-managed",
+  "shared_mapping": 1,
+  "rpc_payload": 1,
+  "mapped_directions": ["request", "result"],
+  "accepted_backends": {
+    "linux": "linux-memfd",
+    "darwin": "darwin-file",
+    "win32": "windows-section"
+  },
+  "mismatched_backend": "inline",
+  "host_lease_closed": {
+    "linux-memfd": "交付的文件描述及其映射不再持有文件锁。",
+    "darwin-file": "SDK 视图保留交付描述符，直到最后一个持锁描述符关闭。",
+    "windows-section": "SDK 视图保留 Section 句柄，关闭后对象上仅余内核观察句柄。"
+  }
+}

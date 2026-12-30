@@ -9,7 +9,8 @@
     "contracts/kernel/rpc-payload/v1/contract.json": "80394d38f5c226956b59be9c49a4ed504b152409fce4559c035924b774cb1d65",
     "contracts/kernel/rpc-payload/v1/e1-vectors.json": "79e5b7d31d1708058ba2dd84ab224be9df71291769dfc0d1c02fc4c482999e2d",
     "contracts/kernel/rpc-payload/v1/requests.json": "7d44b54d5344221a2af4e533bc4add1d241efc9fb48fead4f570b589c6e26ff4",
-    "contracts/kernel/rpc-payload/v1/results.json": "a4102e4ca49132d8d6d14d2b654e580d4a98a8dd7e4cb13d982ca811aa2358b7"
+    "contracts/kernel/rpc-payload/v1/results.json": "a4102e4ca49132d8d6d14d2b654e580d4a98a8dd7e4cb13d982ca811aa2358b7",
+    "contracts/kernel/shared-mapping/v1/python-hosts.json": "b7f2f14e4b121f2d48dec6d997d6a5894f8783e8f93aa13d5ace167b6c9bdd41"
   },
-  "python_source_sha256": "64e09233b2adad827e3a9364ea458579174ae52d9d66080a1c548cdde40246a8"
+  "python_source_sha256": "4410c0b9f7c91a5eb89d9a9a42fc1f483565c58e8f03d05551ce842a48434b78"
 }

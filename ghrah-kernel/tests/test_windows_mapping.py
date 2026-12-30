@@ -222,3 +222,30 @@ def test_managed_mapping_data_and_reaping(monkeypatch):
                     await kernel.aclose()
 
     asyncio.run(scenario())
+
+
+def test_section_lease_tracks_derived_view_and_unaligned_request_windows():
+    from ghrah_kernel import rpc_requests
+    from ghrah_kernel import windows_mapping as host
+    from ghrah_kernel.mapping import map_descriptor
+
+    body = b"abcdef" * 30001
+    staging = host.allocate(len(body))
+    lease = host.Lease(staging)
+    try:
+        rpc_requests._write(host._duplicate(staging), body, 4097, None)
+        assert lease.released()
+        parts = rpc_requests._windows(host._duplicate(staging), len(body), 4097, None, write=False)
+        assert b"".join(bytes(view) for _, view in parts) == body
+        region = map_descriptor(host._duplicate(staging), len(body))
+        child = memoryview(region)[3:]
+        assert not lease.released()
+        with pytest.raises(BufferError):
+            region.close()
+        assert child == body[3:]
+        child.release()
+        region.close()
+        assert lease.released()
+    finally:
+        host.close_handle(staging)
+        lease.close()

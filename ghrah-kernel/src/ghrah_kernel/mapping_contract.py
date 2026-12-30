@@ -27,7 +27,9 @@ OPERATIONS = {
 
 def local_backend() -> str | None:
     """返回此进程能够消费的宿主描述符类型。"""
-    return {"linux": "linux-memfd", "win32": "windows-section"}.get(sys.platform)
+    return {"linux": "linux-memfd", "win32": "windows-section", "darwin": "darwin-file"}.get(
+        sys.platform
+    )
 
 
 def offer(role: str) -> dict:

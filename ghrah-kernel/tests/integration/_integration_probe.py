@@ -9,16 +9,13 @@ import asyncio
 import hashlib
 import json
 import os
-from multiprocessing.connection import Connection
+import sys
 
-from ghrah_kernel.client import RpcClient
-from ghrah_kernel.endpoint import AsyncEndpoint
 from ghrah_kernel.integration.identity import StaticIdentityConfig
-from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.mapping import map_descriptor, receive_descriptor, receive_mapping
 from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
-from ghrah_kernel.wire import MessageConnection
+from ghrah_kernel.worker import worker_endpoints
 
 SCHEMES = [
     {
@@ -55,9 +52,12 @@ async def staged_request(caller, handle, fault):
     key = meta["invocation_id"]
     proof = {"invocation": key, "reference": meta["reference"]}
     try:
-        with map_descriptor(
-            await receive_descriptor(meta["data_offer"]), len(body), write=True
-        ) as view:
+        with (
+            map_descriptor(
+                await receive_descriptor(meta["data_offer"]), len(body), write=True
+            ) as region,
+            memoryview(region) as view,
+        ):
             view[:] = body if fault != "corrupt" else body.replace(b"x", b"y", 1)
             busy = await control("rpc_commit", **proof)
             blocked = await control("rpc_reserve", **params)
@@ -127,10 +127,13 @@ async def held_result(caller, handle, arguments):
 
 
 async def run(args):
+    async with worker_endpoints(args.provider_fd, args.caller_fd) as (endpoint, caller):
+        await serve(args, endpoint, caller)
+
+
+async def serve(args, endpoint, caller):
     configuration = json.loads(args.config_json)
     identities = StaticIdentityConfig.from_dict(configuration["identities"])
-    caller = KernelClient(RpcClient(AsyncEndpoint(MessageConnection(Connection(args.caller_fd)))))
-    endpoint = AsyncEndpoint(MessageConnection(Connection(args.provider_fd)))
     objects = set()
     serial = 0
     effects = 0
@@ -266,30 +269,39 @@ async def run(args):
     def close(scheme, object_id):
         objects.discard(object_id)
 
-    try:
-        await caller.hello(
-            args.credential,
-            requires_ns_root=False,
-            accept_shared_mapping=negotiate == "results",
-            rpc_payload_directions=("request", "result") if negotiate else (),
-        )
-        await Provider(
-            endpoint,
-            args.enrollment,
-            SCHEMES,
-            open_handler=opened,
-            invoke_handler=invoke,
-            close_handler=close,
-            rpc_payload_actions={"probe": {"context": ["request", "result"], "effect": ["result"]}}
-            if negotiate
-            else None,
-        ).serve()
-    finally:
-        await caller.aclose()
-        await endpoint.aclose()
+    await caller.hello(
+        args.credential,
+        requires_ns_root=False,
+        accept_shared_mapping=negotiate == "results",
+        rpc_payload_directions=("request", "result") if negotiate else (),
+    )
+    await Provider(
+        endpoint,
+        args.enrollment,
+        SCHEMES,
+        open_handler=opened,
+        invoke_handler=invoke,
+        close_handler=close,
+        rpc_payload_actions={"probe": {"context": ["request", "result"], "effect": ["result"]}}
+        if negotiate
+        else None,
+    ).serve()
 
 
 def main():
+    if os.name == "nt":
+        from ghrah_kernel.windows_worker import BOOTSTRAP_LIMIT
+
+        launch = json.loads(sys.stdin.buffer.readline(BOOTSTRAP_LIMIT + 1))
+        args = argparse.Namespace(
+            provider_fd=launch["provider"],
+            caller_fd=launch["caller"],
+            credential=launch["credential"],
+            enrollment=launch["enrollment"],
+            config_json=json.dumps(launch["configuration"]),
+        )
+        asyncio.run(run(args))
+        return
     parser = argparse.ArgumentParser()
     for key in ("provider-fd", "caller-fd"):
         parser.add_argument(f"--{key}", type=int, required=True)

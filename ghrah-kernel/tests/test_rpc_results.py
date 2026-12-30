@@ -8,7 +8,6 @@ import asyncio
 import hashlib
 import json
 import mmap
-import sys
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -20,7 +19,7 @@ from test_provider import SCHEMES, Endpoint, bind, invocation
 from ghrah_kernel.kernel.runtime import Kernel
 from ghrah_kernel.kernel.tables import Invocation, KernelFault, ObjectRecord, Scheme
 from ghrah_kernel.kernel_client import KernelClient
-from ghrah_kernel.mapping_contract import offer
+from ghrah_kernel.mapping_contract import local_backend, offer
 from ghrah_kernel.protocol import Envelope
 from ghrah_kernel.provider import Provider, ProviderResult, check_write_result
 from ghrah_kernel.rpc_payload import REFERENCE, RESULTS, RPC_PAYLOAD, inline_budget
@@ -205,7 +204,7 @@ async def test_result_reader_validates_and_returns_every_view(monkeypatch, fault
     assert client._results.used == client._results.count == 0
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux memfd")
+@pytest.mark.skipif(local_backend() is None, reason="需要共享映射后端")
 @pytest.mark.parametrize("fault", ["close", "revoke", "exit", "disable"])
 async def test_claim_is_scoped_to_original_call_and_session(monkeypatch, fault):
     monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
@@ -219,7 +218,7 @@ async def test_claim_is_scoped_to_original_call_and_session(monkeypatch, fault):
             name,
             False,
             mapping_offer=offer("reader"),
-            payload_offer=SPEC["caller"],
+            payload_offer={**SPEC["caller"], "backends": [local_backend()]},
             results=True,
         )
 

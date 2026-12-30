@@ -45,6 +45,14 @@ class ReadOnlyMapping:
 
 
 def _peer(connection: socket.socket) -> tuple[int, int]:
+    if sys.platform == "darwin":
+        from .darwin_mapping import peer
+
+        return peer(connection)
+    return _linux_peer(connection)
+
+
+def _linux_peer(connection: socket.socket) -> tuple[int, int]:
     pid, uid, _ = _CREDENTIALS.unpack(
         connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, _CREDENTIALS.size)
     )
@@ -68,7 +76,7 @@ async def offer_descriptor(
                 with connection:
                     connection.setblocking(False)
                     peer, uid = _peer(connection)
-                    if uid != os.getuid() or (pid is not None and peer != pid):
+                    if uid != os.geteuid() or (pid is not None and peer != pid):
                         continue
                     presented = bytearray()
                     try:
@@ -113,8 +121,14 @@ async def receive_descriptor(offer: dict) -> int:
 
 async def _receive(connection: socket.socket, offer: dict) -> int:
     loop = asyncio.get_running_loop()
-    await loop.sock_connect(connection, "\0" + offer["address"])
-    if _peer(connection) != (offer["kernel_pid"], os.getuid()):
+    address = offer["address"]
+    if sys.platform == "darwin":
+        if not address.startswith("/tmp/ghrah-"):
+            raise OSError("映射交付地址无效")
+    else:
+        address = "\0" + address
+    await loop.sock_connect(connection, address)
+    if _peer(connection) != (offer["kernel_pid"], os.geteuid()):
         raise OSError("映射交付进程不匹配")
     await loop.sock_sendall(connection, bytes.fromhex(offer["token"]))
     ready = loop.create_future()
@@ -129,13 +143,18 @@ async def _receive(connection: socket.socket, offer: dict) -> int:
     finally:
         loop.remove_reader(connection.fileno())
     message, control, flags, _ = connection.recvmsg(
-        1, socket.CMSG_SPACE(_FD_SIZE), socket.MSG_CMSG_CLOEXEC
+        1, socket.CMSG_SPACE(_FD_SIZE), getattr(socket, "MSG_CMSG_CLOEXEC", 0)
     )
     fds = array.array("i")
     for level, kind, data in control:
         if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS):
             fds.frombytes(data[: len(data) // _FD_SIZE * _FD_SIZE])
     if message == b"M" and not flags & socket.MSG_CTRUNC and len(fds) == 1:
+        try:
+            os.set_inheritable(fds[0], False)
+        except OSError:
+            os.close(fds[0])
+            raise
         return fds[0]
     for fd in fds:
         os.close(fd)
@@ -154,12 +173,15 @@ def map_descriptor(fd: int, length: int, *, write: bool = False) -> mmap.mmap | 
         from .windows_mapping import MappingView, close_handle
 
         try:
-            return MappingView(fd, length, write=write)
+            return MappingView(fd, length, write=write, retain=True)
         finally:
             close_handle(fd)
     try:
         return mmap.mmap(
-            fd, length, access=mmap.ACCESS_WRITE if write else mmap.ACCESS_READ, trackfd=False
+            fd,
+            length,
+            access=mmap.ACCESS_WRITE if write else mmap.ACCESS_READ,
+            trackfd=sys.platform == "darwin",
         )
     finally:
         os.close(fd)

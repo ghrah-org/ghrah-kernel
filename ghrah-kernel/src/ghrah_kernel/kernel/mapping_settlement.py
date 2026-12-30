@@ -5,15 +5,56 @@
 """分开记录 SDK 归还和宿主释放，为原会话保留有限终态。"""
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
+from types import ModuleType
+from typing import TYPE_CHECKING
 
 from .tables import KernelFault
+
+if TYPE_CHECKING:
+    from ..darwin_mapping import File
 
 
 @dataclass(slots=True)
 class Holding:
     lease: object
     transfer: str | None
+    freezing: bool = False
+
+
+async def publish(
+    host: ModuleType,
+    handle: int | File,
+    length: int,
+    holding: Holding | None,
+    check: Callable[[], None],
+) -> int | File:
+    """冻结后再次复核授权，替换式后端将租约一起切到只读对象。"""
+    if holding is not None:
+        if holding.freezing:
+            raise KernelFault("MAPPING_WINDOW_BUSY", "映射正在冻结")
+        holding.freezing = True
+    try:
+        published = await host.freeze(handle, length)
+        # Linux 原地封印，其他后端交付独立快照。
+        if published is handle:
+            check()
+            return handle
+        try:
+            check()
+            if holding is not None:
+                lease = host.Lease(published)
+                holding.lease.close()
+                holding.lease = lease
+        except BaseException:
+            host.close_handle(published)
+            raise
+        host.close_handle(handle)
+        return published
+    finally:
+        if holding is not None:
+            holding.freezing = False
 
 
 class MappingSettlement:
@@ -93,7 +134,7 @@ class MappingSettlement:
     def try_settle(self, reference):
         record = self.budget.reservations[reference]
         holding = self.holdings[reference]
-        if not record.closed or not holding.lease.released():
+        if not record.closed or holding.freezing or not holding.lease.released(closed=True):
             return False
         self.holdings.pop(reference)
         holding.lease.close()

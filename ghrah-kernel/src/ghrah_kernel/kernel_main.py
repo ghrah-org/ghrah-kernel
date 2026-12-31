@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .endpoint import managed_unix_ipc_default, unix_endpoint_factory
 from .integration.assembly import host_configuration
+from .kernel.fractal import rules
 from .kernel.runtime import Kernel
 from .wire import MessageWire
 
@@ -30,6 +31,8 @@ async def run_kernel(
     control_wire: MessageWire | None = None,
 ) -> None:
     """校验受信连接并运行内核，退出时写入资源报告。"""
+    configuration = dict(configuration)
+    permitted = rules(configuration.pop("fractal_read_v1", []))
     catalog, bindings = host_configuration(configuration)
     endpoints: dict[str, tuple[int, str]] = {}
     for name, fd, token in (
@@ -50,6 +53,7 @@ async def run_kernel(
         mode = managed_unix_ipc_default()
     endpoint_factory = unix_endpoint_factory(mode, setting=setting)
     kernel = Kernel(launch_catalog=catalog, version=version, endpoint_factory=endpoint_factory)
+    kernel.fractal_rules = permitted
     try:
         for name, (fd, token) in endpoints.items():
             role = "bootstrap" if name == "control" else "observer"

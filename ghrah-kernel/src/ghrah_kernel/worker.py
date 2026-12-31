@@ -62,6 +62,7 @@ async def connect_worker(
     *,
     requires_ns_root: bool = True,
     accept_channels: bool = False,
+    accept_fractal: bool = False,
     accept_shared_mapping: bool = False,
     rpc_payload_directions: tuple[str, ...] = (),
 ) -> AsyncIterator[Worker]:
@@ -103,6 +104,7 @@ async def connect_worker(
             credential,
             requires_ns_root=requires_ns_root,
             accept_channels=accept_channels,
+            accept_fractal=accept_fractal,
             accept_shared_mapping=accept_shared_mapping,
             rpc_payload_directions=rpc_payload_directions,
         )

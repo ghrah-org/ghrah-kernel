@@ -9,6 +9,7 @@ import asyncio
 from ..context import ProviderContext
 from ..mapping_contract import MAPPING_VERSION, SHARED_MAPPING, local_backend, validate_producer
 from ..rpc_payload import REQUESTS, RESULTS, RPC_PAYLOAD, provider_actions
+from .fractal import derive, root_hops
 from .rpc_payload import handle_receipt
 from .tables import Domain, KernelFault, Scheme
 
@@ -71,6 +72,7 @@ class ProviderSchemes:
                 payloads.get(spec["name"], {}),
                 described.get(RESULTS) is True,
                 described.get(REQUESTS) is True,
+                described.get("fractal_read_v1") is True,
             )
             for spec in specs
         ]
@@ -127,6 +129,8 @@ class ProviderSchemes:
     async def open(self, session, meta):
         parent, base, scheme = self.kernel._target(session, meta["base"])
         with self.kernel.references.hold_open_source(parent):
+            if "fractal_read_v1" in meta:
+                return await derive(self.kernel, session, parent, base, scheme, meta)
             return await self._open(session, parent, base, scheme, meta)
 
     async def _open(self, session, parent, base, scheme, meta):
@@ -198,6 +202,7 @@ class ProviderSchemes:
                     actions = requested
                 if not session.active or domain.state != "ready" or domain.reaped:
                     raise KernelFault("STALE_REFERENCE", "安装前目标或会话失效")
+                grant["hops"] = root_hops(self.kernel, session, scheme, domain, reply)
                 handle = self.kernel._install(
                     session,
                     scheme.scheme_id,

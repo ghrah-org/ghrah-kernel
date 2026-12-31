@@ -128,6 +128,7 @@ class Scheme:
     payload_actions: dict[str, list[str]] = field(default_factory=dict)
     result_mapping: bool = False
     request_mapping: bool = False
+    fractal: bool = False
 
 
 @dataclass
@@ -155,6 +156,8 @@ class Handle:
     allowlist: frozenset[str] = frozenset()
     depth_left: int = 0
     can_open: bool = False
+    hops: int = 0
+    relation: tuple[str, str, int] | None = None
     revoked_at: int | None = None
     live_ref: bool = True
     kind: str = "resource"

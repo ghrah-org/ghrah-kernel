@@ -86,6 +86,7 @@ async def open_service_chain(
     kernel_env=None,
     exit_ack=False,
     raw_peer_ipc=None,
+    host_options=None,
 ):
     control, kernel_control = Pipe(duplex=True)
     observer, kernel_observer = Pipe(duplex=True)
@@ -102,6 +103,7 @@ async def open_service_chain(
                 {
                     "identities": mechanism_identities().to_dict(),
                     "launches": [asdict(record) for record in mechanism_catalog().records],
+                    **(host_options or {}),
                     "callers": {
                         name: {
                             "principal": principal,

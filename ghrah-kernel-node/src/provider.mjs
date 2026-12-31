@@ -19,7 +19,7 @@ export class Provider {
   #payloads;
   #handlers;
 
-  constructor(endpoint, { enrollment, schemes, payloads, open, invoke, close }) {
+  constructor(endpoint, { enrollment, schemes, payloads, open, invoke, close, acceptFractal = false }) {
     if (!schemes.length || new Set(schemes.map(({ name }) => name)).size !== schemes.length) {
       throw new TypeError("Provider 必须声明不重名的方案");
     }
@@ -27,7 +27,7 @@ export class Provider {
     this.#enrollment = enrollment;
     this.#schemes = schemes;
     this.#payloads = payloads;
-    this.#handlers = { open, invoke, close };
+    this.#handlers = { open, invoke, close, acceptFractal: acceptFractal === true };
   }
 
   async serve() {
@@ -96,7 +96,7 @@ export class Provider {
       if (meta.enrollment !== this.#enrollment) {
         throw new ProviderFault("ACCESS_DENIED", "启动注册凭证不匹配");
       }
-      return [{ schemes: this.#schemes }];
+      return [{ schemes: this.#schemes, ...(this.#handlers.acceptFractal ? { fractal_read_v1: true } : {}) }];
     }
     if (meta.op === "bind_schemes") return this.#bind(meta.schemes);
 
@@ -119,6 +119,9 @@ export class Provider {
         typeof context.session_id !== "string" || !context.session_id ||
         context.scheme_id !== meta.scheme_id || context.provider_object_id !== meta.provider_object_id) {
       throw new ProviderFault("INVALID_ARGUMENT", "可信上下文与目标不一致");
+    }
+    if (context.fractal && !this.#handlers.acceptFractal) {
+      throw new ProviderFault("NOT_SUPPORTED", "提供端未开放局部派生");
     }
     if (meta.op === "open") return [await this.#handlers.open(context, meta.path)];
     if (typeof meta.invocation_id !== "string" || !meta.invocation_id ||

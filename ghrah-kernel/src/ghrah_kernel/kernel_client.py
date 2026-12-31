@@ -18,6 +18,7 @@ from .client import CallResult as CallResult
 from .client import InvokeRejectedError, RemoteError, RpcClient, wait_value
 from .client import ReadResult as ReadResult
 from .dependency import DEPENDENCY, synchronous
+from .fractal import FEATURE, ResourceCaller
 from .mapping import MAX_MAPPING_BYTES, ReadOnlyMapping, receive_mapping
 from .mapping_contract import MAPPING_VERSION, SHARED_MAPPING, offer
 from .payloads import encode_payload
@@ -53,7 +54,7 @@ async def closing_reference(caller: KernelClient, reference: str) -> AsyncIterat
         await caller.close(reference)
 
 
-class KernelClient:
+class KernelClient(ResourceCaller):
     def __init__(self, rpc: RpcClient):
         self.rpc = rpc
         self.session: dict = {}
@@ -124,6 +125,7 @@ class KernelClient:
         *,
         requires_ns_root: bool = True,
         accept_transfers: bool = False,
+        accept_fractal: bool = False,
         accept_channels: bool = False,
         accept_shared_mapping: bool = False,
         rpc_payload_directions: tuple[str, ...] = (),
@@ -131,6 +133,8 @@ class KernelClient:
         accept_exit_ack: bool = False,
     ) -> dict:
         extension = {SHARED_MAPPING: offer("reader")} if accept_shared_mapping else {}
+        if accept_fractal is True:
+            extension[FEATURE] = True
         extension[DEPENDENCY] = True
         if accept_snapshot_pages:
             extension[SNAPSHOT_PAGES] = True
@@ -154,6 +158,8 @@ class KernelClient:
                 **extension,
             )
         ).meta
+        if accept_fractal is not True:
+            self.session.pop(FEATURE, None)
         self.exit_ack_enabled = (
             accept_exit_ack and "proc_handle" in self.session and self.session.get(EXIT_ACK) is True
         )
@@ -172,17 +178,6 @@ class KernelClient:
     async def register(self, domain: str, schemes: list[dict], key: str) -> dict:
         return (
             await self._request("register", domain=domain, schemes=schemes, registration_key=key)
-        ).meta
-
-    async def open(self, path: str, *, base: str | None = None, actions=None) -> str:
-        return (await self.open_receipt(path, base=base, actions=actions))["handle_id"]
-
-    async def open_receipt(self, path: str, *, base: str | None = None, actions=None) -> dict:
-        """打开资源，返回句柄及其精确实例标识。"""
-        return (
-            await self._request(
-                "open", base=base or self.session.get("ns_root_handle"), path=path, actions=actions
-            )
         ).meta
 
     async def dup(self, handle: str, **constraints) -> dict:

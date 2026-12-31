@@ -48,8 +48,12 @@ export class Caller<T = unknown> {
   constructor(endpoint: Port, payloads: Payloads<T>);
   closed: Promise<void>;
   session: Metadata | null;
-  hello(credential: string): Promise<Metadata>;
+  hello(credential: string, options?: { acceptFractal?: boolean }): Promise<Metadata>;
   open(path: string, options?: { actions?: string[]; base?: string | null }): Promise<Metadata & { handle_id: string }>;
+  openat(base: string, key: string, options: {
+    generation: number; contract: string;
+  } & ({ derive: true; actions: [] } | { derive?: false; actions: [string] })):
+    Promise<Metadata & { handle_id: string; generation: number; contract: string; derive: boolean; actions: string[] }>;
   invoke(handle: string, action: string, value: T): Promise<string>;
   wait(invocation: string, timeoutMs?: number, options?: SynchronousOptions): Promise<Metadata & { value: T | undefined }>;
   cancel(invocation: string): Promise<Metadata>;
@@ -60,11 +64,15 @@ export class Caller<T = unknown> {
 
 type Result<T> = T | Promise<T>;
 export interface Context extends Metadata {
+  provider_object_id: string;
+  fractal?: { mode: "target"; source_scheme_id: string; grant_id: string; generation: number } |
+    { mode: "resolve"; contract: string; generation: number };
   principal: string;
   session_id: string;
   scheme_id: string;
 }
 export interface ProviderOptions<T> {
+  acceptFractal?: boolean;
   enrollment: string;
   schemes: { name: string; contract: string; actions: string[] }[];
   payloads: Payloads<T>;
@@ -77,7 +85,7 @@ export class Provider<T = unknown> {
   constructor(endpoint: Port, options: ProviderOptions<T>);
   serve(): Promise<void>;
 }
-export function connectWorker<T>(payloads: Payloads<T>, args?: string[]): Promise<{
+export function connectWorker<T>(payloads: Payloads<T>, args?: string[], options?: { acceptFractal?: boolean }): Promise<{
   providerEndpoint: Endpoint;
   caller: Caller<T>;
   enrollment: string;

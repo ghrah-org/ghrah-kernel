@@ -76,6 +76,13 @@ class References:
                 raise KernelFault("REVOKED", "引用的授权分支已撤销")
             if current.expiry <= now:
                 raise KernelFault("EXPIRED", "许可期限已到")
+            if current.relation is not None:
+                sid, grant_id, revision = current.relation
+                if self.bases.get((sid, grant_id), 0) >= revision:
+                    raise KernelFault("REVOKED", "来源接纳已撤销")
+                source = self.kernel.processes.get(self.kernel.schemes[sid].domain_id)
+                if source.reaped or source.state != "ready":
+                    raise KernelFault("STALE_REFERENCE", "来源实例失效")
             if current.basis is not None:
                 scheme_id, grant_id, revision = current.basis
                 if self.bases.get((scheme_id, grant_id), 0) >= revision:
@@ -100,6 +107,8 @@ class References:
             kind=obj.kind,
         )
         if grant is not None:
+            handle.hops = grant.get("hops", 0)
+            handle.relation = grant.get("relation")
             handle.basis = grant["basis"]
             handle.expiry = grant["expiry"]
             handle.transfer_kind, handle.allowlist = grant["kind"], grant["allowlist"]
@@ -183,6 +192,8 @@ class References:
         if kind != "none" and (kind != source.transfer_kind or not allowed <= source.allowlist):
             raise KernelFault("ACCESS_DENIED", "不得扩大未来转交策略")
         crossing = target is not session
+        if crossing and (source.hops or source.relation):
+            raise KernelFault("ACCESS_DENIED", "只读关系不允许转交")
         if crossing:
             if not target.accept_transfers:
                 raise KernelFault("TRANSFER_NOT_ACCEPTED", "目标没有选择接受转交")
@@ -201,6 +212,8 @@ class References:
             parent=source,
             grant={
                 "basis": source.basis,
+                "hops": source.hops,
+                "relation": source.relation,
                 "expiry": expiry,
                 "depth": depth,
                 "kind": kind,
@@ -256,7 +269,9 @@ class References:
                 selected = [
                     x
                     for x in self.nodes.values()
-                    if x.basis and x.basis[:2] == tombstone and x.basis[2] <= revision
+                    if any(
+                        b and b[:2] == tombstone and b[2] <= revision for b in (x.basis, x.relation)
+                    )
                 ]
             elif kind == "domain":
                 domain = self.kernel.processes.get(selector["domain_id"])

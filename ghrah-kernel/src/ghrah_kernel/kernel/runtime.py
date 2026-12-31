@@ -65,6 +65,7 @@ class Kernel:
         self.stop = asyncio.Event()
         self._closing = False
         self._connections: list[tuple[Endpoint, asyncio.Task]] = []
+        self.fractal_rules = {}
         self.provider_schemes = ProviderSchemes(self)
         self.errors: list[str] = []
         self.fact_revision = 0
@@ -210,6 +211,7 @@ class Kernel:
                             snapshot_pages=message.meta.get(SNAPSHOT_PAGES),
                             exit_ack=message.meta.get(EXIT_ACK),
                             dependency=message.meta.get(DEPENDENCY),
+                            fractal=message.meta.get("fractal_read_v1"),
                             frame_limit=endpoint.max_bytes,
                         )
                     except KernelFault as exc:
@@ -267,6 +269,7 @@ class Kernel:
         snapshot_pages=False,
         exit_ack=False,
         dependency=False,
+        fractal=False,
         frame_limit=MAX_MESSAGE_BYTES,
     ) -> Session:
         CallerBinding(principal, resolution_scope, diagnostics)
@@ -291,6 +294,7 @@ class Kernel:
                 "kernel_pid": os.getpid(),
                 "principal": session.principal,
                 "domain_id": session.domain_id,
+                **({"fractal_read_v1": True} if self.fractal_rules and fractal is True else {}),
                 **({DEPENDENCY: True} if domain and dependency is True else {}),
                 **extensions(
                     self.mappings, session, mapping_offer, payload_offer, results, requests_enabled

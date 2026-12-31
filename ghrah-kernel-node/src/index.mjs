@@ -38,7 +38,7 @@ function readBootstrap() {
   throw new TypeError("Windows 受管启动记录超限或已截断");
 }
 
-export async function connectWorker(payloads, args = process.argv.slice(2)) {
+export async function connectWorker(payloads, args = process.argv.slice(2), options = {}) {
   const { values } = parseArgs({
     args,
     options: {
@@ -80,7 +80,7 @@ export async function connectWorker(payloads, args = process.argv.slice(2)) {
   let caller;
   try {
     caller = new Caller(await connect(launch.caller), payloads);
-    await caller.hello(launch.credential);
+    await caller.hello(launch.credential, options);
     void caller.closed.then(() => providerEndpoint.close());
     return { providerEndpoint, caller, enrollment: launch.enrollment, configuration: launch.configuration };
   } catch (error) {

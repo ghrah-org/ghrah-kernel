@@ -4,7 +4,7 @@
 
 ## 准备输入
 
-在 Linux x86_64 上使用 CPython 3.15.2、uv、mei 0.1.0a3、Bubblewrap、Node 26 和 pnpm 12。把 `python3.15` 和 `mei` 加入 PATH。离线缓存需要覆盖 Python 工程的 `uv-build-constraints.txt` 和 `tools/test-linux-x86_64.txt`、Node 的 `pnpm-lock.yaml` 和 TypeScript 5.9.3。首次准备时可在临时环境用 uv 安装两份依赖清单，在独立 Node 工程用 pnpm 安装冻结依赖并在临时消费工程安装 TypeScript。
+在 Linux x86_64 上使用 CPython 3.15.2、uv、mei、MXC 1.3.0 的 `lxc-exec`、Bubblewrap、Node 26 和 pnpm 12。把 `python3.15`、`mei` 和 `lxc-exec` 加入 PATH。离线缓存需要覆盖 Python 工程的 `uv-build-constraints.txt` 和 `tools/test-linux-x86_64.txt`、Node 的 `pnpm-lock.yaml` 和 TypeScript 5.9.3。首次准备时可在临时环境用 uv 安装两份依赖清单，在独立 Node 工程用 pnpm 安装冻结依赖并在临时消费工程安装 TypeScript。
 
 下列命令在源码仓根目录运行。正式交付用干净的 Git 检出。对未提交的变更试构建时，用 `--development` 标记开发快照。
 
@@ -68,3 +68,47 @@ uv run --all-packages --locked python -B ghrah-kernel/tests/kernel_parity.py \
 ```
 
 程序不依赖 Cargo 或原生源码。退出码 0 表示通过，1 表示仍有差异，2 表示输入、基线或执行无效。检查 `inputs.json`、`summary.json` 和两端独立的 `*-observations.json`。外部候选只用于测试，不参与安装和生产引导。
+
+## 分形只读契约的独立验收
+
+[分形样本 v1](../../contracts/kernel/fractal/v1.json)与原有的 88 帧向量分别锁定。A 组覆盖旧引用和 SDK 调用，B 组约束单跳，C 组约束连续派生、独立撤回和原号查证。三个读取器校验相同原文的 SHA-256。更新样本须另立版本并同步复核预期。独立 Node 测试由交付脚本复制测试输入，运行包不带样本。Rust 测试另需显式提供原文路径 `GHRAH_FRACTAL_VECTORS`。
+
+在本仓根目录准备测试环境，指定受信 Rust 候选目录、从独立来源锁定的回执摘要和一份尚不存在的输出文件。
+
+```sh
+uv run --offline --no-sync python -B -m pytest -q contracts/kernel/fractal
+node --test ghrah-kernel-node/test/fractal.test.mjs
+uv run --offline --no-sync python -B ghrah-kernel/tests/fractal_baseline.py \
+  --vectors contracts/kernel/fractal/v1.json --candidate "$CANDIDATE" \
+  --receipt-sha256 "$RECEIPT_SHA256" --out "$RESULT"
+```
+
+进程对照用 Python SDK 分别连接两种内核。它核验普通引用的两次独立拒绝、每次只发一个 open、两路独立根授权的撤回和进程清理。尚未执行的场景列在 `untested`。即使样本读取和基线都通过，`fractal_read` 仍为 `not_verified`。启用关系派生须另验真实接纳、调用和撤回。
+
+## 启用受限的局部读取
+
+默认关闭。受信宿主启动配置中的 `fractal_read_v1` 为至多 64 条选择，按来源服务、方案和单段键去重。下面的试验仅授权一次继续解析和一次读取。动作名须由装配方依据目标服务契约审核，内核匹配确切动作，无法推断业务副作用。
+
+```json
+{
+  "fractal_read_v1": [
+    {"source":"root","scheme":"tree","key":"next","target":"module","target_scheme":"tree","contract":"tree/v1","actions":[],"derive":true},
+    {"source":"module","scheme":"tree","key":"child","target":"leaf","target_scheme":"tree","contract":"tree/v1","actions":["read"],"derive":false}
+  ]
+}
+```
+
+Python 调用端的 `hello` 和各提供端的 `Provider` 显式传 `accept_fractal=True`，Node 对应 `acceptFractal: true`。普通打开根对象时提供端还须返回 `derive: true`。调用端用 `await client.openat(base, "next", generation=1, contract="tree/v1", actions=[], derive=True)` 获取中间回执。再以其 `handle_id` 为父引用，选择 `child`、当前接纳代和 `actions=["read"]`，省略 `derive`。每次仅发送一个 `open`，最多两跳。逐个关闭取得的引用，任何失败均不可回退到命名根重试。
+
+来源的打开处理器在 `context.fractal.mode` 为 `resolve` 时用原对象、主体、键、契约与接纳代复核本地关系。返回 `admitted` 及确切的 `scheme_id`、`domain_id`、`generation`、`grant_id` 和最多 512 字节的非敏感 `path`。目标处理器在 `target` 模式下复核来路，再直接签发对象。不同授权分支须使用独立且稳定的许可标识，重新接纳递增代次。已安装的子引用可以在关闭父引用后继续使用。引导方按来源方案、许可标识和代次撤权会阻断相关子引用及副本，目标自身的许可也独立生效。
+
+[受控服务](../tests/_mechanism/fractal_service.py)和[进程用例](../tests/test_fractal_live.py)展示发放、派生和清理。使用带此能力的 Linux 候选在仓库根执行下列命令。输出文件须为新路径，回执摘要使用构建方已核准的值。
+
+```sh
+uv run --offline --no-sync python -B ghrah-kernel/tests/fractal_live.py \
+  --candidate "$CANDIDATE" --receipt-sha256 "$RECEIPT_SHA256" --out "$NEW_RESULT"
+```
+
+该命令另验 Python 与 Node 作为调用端和末端提供者的组合。它不负责动态发现、通用接纳管理或默认发行选择。
+
+[动态进程用例](../tests/test_fractal_dynamic.py)与上述命令一同执行。保留同一个引导会话和调用会话，延迟登记末端服务，并分别在两条来路接纳。占满 16 个调用名额后撤回排队的第 17 笔，核对未派发。另在目标签发后尚未安装、读取已经派发时撤权，检查迟到回收与交付状态。中间服务在业务进行中退出并确认回收后，旧选择和副本失效。同名新服务须重新接纳，旧实例的迟到撤回不能影响新实例。结果中的 `dynamic.withdrawals` 分开记录宿主确认、内核确认与末端余额核实的单调时钟读数。它们仅供同一次运行内排序。

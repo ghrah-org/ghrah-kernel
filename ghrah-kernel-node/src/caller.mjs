@@ -61,17 +61,46 @@ export class Caller {
     }
   }
 
-  async hello(credential) {
+  async hello(credential, { acceptFractal = false } = {}) {
     const reply = await this.#request("hello", {
+      ...(acceptFractal === true ? { fractal_read_v1: true } : {}),
       credential, rpc_dependency_v1: true, requires_ns_root: true, accept_transfers: false, accept_channels: false,
     });
     this.session = reply.meta;
+    if (acceptFractal !== true) delete this.session.fractal_read_v1;
     return this.session;
   }
 
   async open(path, { actions, base = this.session?.ns_root_handle } = {}) {
     const reply = await this.#request("open", { path, base: base ?? null, actions: actions ?? null });
     return reply.meta;
+  }
+
+  async openat(base, path, { generation, contract, actions, derive = false }) {
+    const label = value => typeof value === "string" && value.length > 0 &&
+      Buffer.byteLength(value) <= 128 && !/\p{Cc}/u.test(value);
+    if (!label(base) || !label(path) || [".", ".."].includes(path) || /[\\/]/.test(path) ||
+        !Number.isSafeInteger(generation) || generation < 1 || !label(contract) ||
+        typeof derive !== "boolean" || !Array.isArray(actions) ||
+        actions.length !== (derive ? 0 : 1) || (!derive && !label(actions[0]))) {
+      throw new TypeError("局部关系选择无效");
+    }
+    if (this.session?.fractal_read_v1 !== true) {
+      throw new KernelError("NOT_SUPPORTED", "会话未协商局部派生");
+    }
+    const selected = [...actions];
+    const { meta } = await this.#request("open", {
+      base, path, actions: selected, fractal_read_v1: { generation, contract, derive },
+    });
+    const id = meta.handle_id;
+    if (!label(id) || id === base || !label(meta.domain_id) || !label(meta.scheme_id) ||
+        meta.contract !== contract || meta.generation !== generation || meta.derive !== derive ||
+        !Array.isArray(meta.actions) || meta.actions.length !== selected.length ||
+        !selected.every((action, i) => action === meta.actions[i])) {
+      if (label(id) && id !== base) await this.closeReference(id);
+      throw new KernelError("PROTOCOL_ERROR", "局部派生回执不符");
+    }
+    return meta;
   }
 
   async invoke(handle, action, value) {

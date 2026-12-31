@@ -203,6 +203,10 @@ def main() -> None:
         if not args.development:
             receipt["sources"] = {name: commit(path) for name, path in projects.items()}
         if args.node:
+            # Node 测试在独立临时工程执行，不能依赖原仓相对布局。
+            sample = work / "fractal-v1.json"
+            shutil.copyfile(Path(__file__).with_name("fractal") / "v1.json", sample)
+            os.environ["GHRAH_FRACTAL_VECTORS"] = str(sample)
             receipt["node"] = node_sdk(args.node.resolve(), work, output)
         if args.python:
             receipt["kernel"] = python_sdk(args.python.resolve(), work, output, args.development)

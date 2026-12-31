@@ -108,6 +108,7 @@ class Provider:
         schemes: list[dict],
         *,
         open_handler: OpenHandler,
+        accept_fractal: bool = False,
         invoke_handler: InvokeHandler,
         close_handler: Callable[[str, str], Any] | None = None,
         map_handler: MapHandler | None = None,
@@ -122,6 +123,7 @@ class Provider:
         self.enrollment = enrollment
         self.schemes = schemes
         self.open_handler = open_handler
+        self.accept_fractal = accept_fractal is True
         self.invoke_handler = invoke_handler
         self.close_handler = close_handler
         self.map_handler = map_handler
@@ -328,6 +330,8 @@ class Provider:
             if meta.get("enrollment") != self.enrollment:
                 raise ProviderFault("ACCESS_DENIED", "启动注册凭证不匹配")
             result = {"schemes": self.schemes}
+            if self.accept_fractal:
+                result["fractal_read_v1"] = True
             if self.payload_offer is not None:
                 result[RPC_PAYLOAD] = self.payload_offer
                 if any(
@@ -395,6 +399,8 @@ class Provider:
         ):
             raise ValueError("可信上下文与目标不一致")
         if op == "open":
+            if context.fractal is not None and not self.accept_fractal:
+                raise ProviderFault("NOT_SUPPORTED", "未声明关系派生")
             result = self.open_handler(context, meta["path"])
             if inspect.isawaitable(result):
                 result = await result

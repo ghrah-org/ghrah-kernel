@@ -40,6 +40,7 @@ class ProviderContext:
     invocation_id: str | None = None
     deadline: float | None = None
     mapping_transfer: str | None = None
+    fractal: dict | None = None
 
     def __post_init__(self) -> None:
         for value in (self.principal, self.session_id, self.scheme_id, self.provider_object_id):
@@ -61,6 +62,8 @@ class ProviderContext:
     def to_dict(self) -> dict:
         """导出消息元数据；业务参数不参与上下文生成。"""
         result = asdict(self)
+        if self.fractal is None:
+            del result["fractal"]
         if self.mapping_transfer is None:
             del result["mapping_transfer"]
         return result

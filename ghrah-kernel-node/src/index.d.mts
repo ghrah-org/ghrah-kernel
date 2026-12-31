@@ -91,3 +91,17 @@ export function connectWorker<T>(payloads: Payloads<T>, args?: string[], options
   enrollment: string;
   configuration: Metadata;
 }>;
+
+export interface AdmissionReceipt {
+  operation_id: string; issuer: string; branch: string; key: string; grant_id: string;
+  task: "admit" | "withdraw" | "confirm"; generation: number; revision: number;
+  scheme_id: string; domain_id: string;
+}
+export function discover(caller: Caller, handle: string, options?: SynchronousOptions):
+  Promise<{ management: string; revision: number; keys: Record<string, number> }>;
+export class AdmissionManager {
+  constructor(caller: Caller, handle: string, position: Pick<AdmissionReceipt, "issuer" | "branch" | "key" | "grant_id">);
+  admit(id: string, target: { scheme_id: string; domain_id: string }, generation: number,
+        options?: SynchronousOptions & { upstream?: AdmissionReceipt }): Promise<AdmissionReceipt>;
+  lookup(id: string, options?: SynchronousOptions): Promise<AdmissionReceipt>;
+}

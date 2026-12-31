@@ -35,7 +35,10 @@ def stats(kernel: Kernel) -> dict:
         "invocations": len(kernel.invocations),
         "inflight": sum(not x.task.done() for x in kernel.invocations.values()),
         "reference_records": len(kernel.references.nodes),
-        "revocation_tombstones": len(kernel.references.bases) + len(kernel.references.domains),
+        "revocation_tombstones": sum(r > 0 for r in kernel.references.bases.values())
+        + len(kernel.references.domains),
+        "revocation_slots": len(kernel.references.bases) + len(kernel.references.domains),
+        "revocation_reservations": len(kernel.references.reservations),
         "revocation_revision": kernel.references.revision,
         "rpc_dependencies": kernel.calls.dependencies.stats(),
         "rpc_control": vars(kernel.rpc_control).copy(),

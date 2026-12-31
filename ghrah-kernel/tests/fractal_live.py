@@ -11,6 +11,7 @@ from _fractal_cross import cross
 from _fractal_vectors import SHA256, SOURCE, load
 from _kernel_artifact import verify
 from _kernel_process import KernelTarget, digest, select_target
+from test_fractal_admission import contest, node_manager
 from test_fractal_dynamic import dynamic
 from test_fractal_live import exercise
 
@@ -35,15 +36,20 @@ def main() -> None:
     ):
         with select_target(target):
             observation = asyncio.run(exercise())
+            observation["admission"] = [asyncio.run(contest(n)) for n in (2, 1, 0)]
+            observation["node_manager"] = asyncio.run(node_manager())
             observation["dynamic"] = asyncio.run(dynamic())
             observation["leaf_sdk"] = {
                 lang: asyncio.run(cross(lang == "node")) for lang in ("python", "node")
             }
-        assert len(target.processes) == 4
+        assert len(target.processes) == 8
         result[name] = {"binary_sha256": target.sha256, **observation}
     # 实例编号与单调时钟只在各自的进程内有意义。对照可重复观测的业务结果。
     left, right = result["python"], result["rust"]
-    for key in ("during_read", "opens", "clean", "counts", "leaf_sdk"):
+    for a, b in zip(left["admission"], right["admission"], strict=True):
+        for key in ("free", "same_position", "accepted", "refused", "full", "final", "clean"):
+            assert a[key] == b[key], key
+    for key in ("during_read", "opens", "clean", "counts", "leaf_sdk", "node_manager"):
         assert left[key] == right[key], key
     for key in ("before_dispatch", "released_late", "during_dispatch", "during_restart", "leaf"):
         assert left["dynamic"][key] == right["dynamic"][key], key

@@ -9,6 +9,7 @@ import math
 from collections import Counter
 from contextlib import contextmanager
 
+from .fractal import relation_grant, reserve_basis
 from .rpc_payload import handle_receipt
 from .tables import Handle, KernelFault
 
@@ -19,6 +20,7 @@ class References:
         self.nodes: dict[str, Handle] = {}
         self.opening: Counter[str] = Counter()
         self.bases: dict[tuple[str, str], int] = {}
+        self.reservations: dict[tuple[str, str], tuple[int, str]] = {}
         self.domains: set[str] = set()
         self.revision = 0
         self.max_nodes, self.max_tombstones, self.max_handles = 2048, 256, 64
@@ -139,6 +141,8 @@ class References:
             or not (math.isfinite(expiry) or expiry == math.inf)
         ):
             raise KernelFault("PROTOCOL_ERROR", "许可身份、期限或深度无效")
+        if relation_grant(self.kernel, scheme, grant_id):
+            raise KernelFault("ACCESS_DENIED", "对象许可与关系许可冲突")
         policy = grant["transfer_policy"]
         kind = policy["kind"]
         allowlist = self.strings(policy.get("principals", []))
@@ -244,6 +248,8 @@ class References:
     async def revoke(self, session, selector):
         kind = selector["type"]
         tombstone = None
+        if kind == "reserve_basis":
+            return reserve_basis(self.kernel, session, selector)
         if kind == "handle":
             node = self.nodes.get(selector["handle"])
             if node is None:
@@ -295,6 +301,8 @@ class References:
             if changed:
                 if kind == "basis":
                     self.bases[tombstone] = revision
+                    if (slot := self.reservations.get(tombstone)) and slot[0] <= revision:
+                        del self.reservations[tombstone]
                 else:
                     self.domains.add(tombstone)
         roots = {x.handle_id for x in selected}

@@ -66,13 +66,21 @@ def test_reject_bad_selection():
         [row | {"key": "a/b"}],
         [row | {"actions": ["read", "manage"]}],
         [row | {"actor": "x"}],
+        *[
+            [row | {"grants": g}]
+            for g in (None, [], ["root"], ["a", "a"], [""], [str(i) for i in range(65)])
+        ],
+        [row | {"grants": ["a"]}, row | {"key": "other", "grants": ["a"]}],
     ]:
         with pytest.raises(ValueError):
             rules(invalid)
 
 
 async def exercise():
-    async with open_service_chain(assemble=False, host_options=options()) as host:
+    config = options()
+    rows = config["fractal_read_v1"]
+    rows.append({**rows[0], "key": "reserved", "grants": ["a-reserved"]})
+    async with open_service_chain(assemble=False, host_options=config) as host:
         await host.start_service("names", "namespace")
         control, caller = host.control, host.observer
         refs = {}
@@ -94,7 +102,13 @@ async def exercise():
             return {**refs[name], "generation": generation}
 
         await manage(
-            "root", targets={"next": bind("module"), "local": bind("root"), "old": bind("old")}
+            "root",
+            targets={
+                "next": bind("module"),
+                "local": bind("root"),
+                "old": bind("old"),
+                "reserved": bind("root"),
+            },
         )
         await manage("module", targets={"child": bind("leaf")})
 
@@ -131,6 +145,8 @@ async def exercise():
         await fails(hop(a, "next", client=host.peer), "NOT_SUPPORTED")
         await fails(caller.open("next", base=a), "ACCESS_DENIED")
         await fails(hop(a, "undeclared"), "ACCESS_DENIED")
+        # 来源直接回答 admitted 也无法绕过受管位置的内核预留。
+        await fails(hop(a, "reserved"), "ACCESS_DENIED")
         await fails(hop(a, "old"), "NOT_SUPPORTED")
         await fails(hop(a, "next", 2), "STALE_REFERENCE")
         await fails(

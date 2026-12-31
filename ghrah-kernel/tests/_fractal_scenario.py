@@ -11,6 +11,7 @@ from _mechanism.contracts import mechanism_catalog
 from _mechanism.liveness import barrier
 from _mechanism.vector_service import CONTRACTS, identities, specs
 
+from ghrah_kernel.admission import AdmissionManager, discover
 from ghrah_kernel.client import RemoteError
 
 
@@ -31,6 +32,7 @@ class Scenario:
             self.groups = {"namespace": ["ns"], "local": ["root", "module", "leaf"]}
         self.handles = {}
         self.refs = {}
+        self.admitted = {}
         self.held = set()
         self.trace = []
         self.revocations = []
@@ -49,6 +51,7 @@ class Scenario:
             data = {
                 "directory": str(self.directory),
                 "names": names,
+                "candidates": [r for r in self.edges.values() if r["source"] in names],
                 "depth": {"A": self.case["depth_left"], "B": 2},
             }
             launches.append(
@@ -76,6 +79,11 @@ class Scenario:
                 "contract": CONTRACTS[target],
                 "actions": [] if derive else edge["rights"],
                 "derive": derive,
+                "grants": [
+                    r["basis"]
+                    for r in self.edges.values()
+                    if (r["source"], r["key"]) == (source, key)
+                ],
             }
         return {
             "launches": launches,
@@ -83,22 +91,26 @@ class Scenario:
             "identities": identities().to_dict(),
         }
 
-    def admission(self, source, branch, key, op, generation=None):
-        edge = self.edges[source, branch, key]
-        return {
-            "task": "admit",
-            "branch": branch,
-            "key": key,
-            "operation_id": op,
-            "edge": {
-                **self.refs[edge["target"]],
-                "generation": generation or edge["generation"],
-                "grant_id": edge["basis"],
-            },
-        }
+    def manager(self, source, branch, key):
+        return AdmissionManager(
+            self.ctl,
+            self.handles[source],
+            self.refs[source]["scheme_id"],
+            branch,
+            key,
+            self.edges[source, branch, key]["basis"],
+        )
 
-    async def manage(self, source, data):
-        return await self.ctl.call(self.handles[source], "manage", data)
+    async def bind_edge(self, source, branch, key, op, generation=1):
+        edge = self.edges[source, branch, key]
+        receipt = await self.manager(source, branch, key).admit(
+            op,
+            self.refs[edge["target"]],
+            generation,
+            upstream=self.admitted.get(("root", branch, "branch")) if source == "module" else None,
+        )
+        self.admitted[source, branch, key] = receipt
+        return receipt
 
     def binding(self, path, op):
         return {
@@ -140,16 +152,14 @@ class Scenario:
         )
         if self.enabled:
             for source, key in keys:
-                await self.manage(source, self.admission(source, "B", key, "peer-" + key))
+                await self.bind_edge(source, "B", key, "peer-" + key)
                 self.peer = await self.open_edge(self.peer, source, key, "B")
             if case["operation"] == "openat":
                 for source, key in (
                     keys if "next" in case["steps"] else [("root", case["selector"])]
                 ):
                     if (source, "A", key) in self.edges:
-                        await self.manage(
-                            source, self.admission(source, "A", key, "initial-" + key)
-                        )
+                        await self.bind_edge(source, "A", key, "initial-" + key)
         self.parent = self.a if case["parent"] else None
         if case["parent"] == "leaf":
             self.parent = await self.open_edge(self.a, "root", "child", "A")
@@ -222,10 +232,9 @@ class Scenario:
         }
 
     async def revoke(self, source, key):
-        edge = self.edges[source, "A", key]
-        selector = self.basis(source, edge["basis"], edge["generation"])
-        report = await self.ctl.revoke(selector)
-        self.revocations.append({"selector": selector, **report})
+        report = await self.manager(source, "A", key).withdraw("stop-" + key, 1)
+        self.revocations.append(report)
+        selector = report["selector"]
         repeat = await self.ctl.revoke(selector)
         assert repeat == {
             "revision": report["revision"],
@@ -237,7 +246,7 @@ class Scenario:
         if not self.enabled or self.parent is None:
             return False
         try:
-            view = await self.reader.call(self.parent, "discover", {})
+            view = await discover(self.reader, self.parent)
         except RemoteError as exc:
             assert exc.code == "ACCESS_DENIED"
             return False
@@ -267,17 +276,25 @@ class Scenario:
         self.operation = "admit"
         self.visible = await self.inspect()
         op = case["operation_id"]
-        data = self.admission(
-            "root", case["origin"], case["selector"], op, case["expected_generation"]
-        )
+        key = case["selector"]
+        manager = self.manager("root", case["origin"], key)
+        data = {
+            "task": "admit",
+            "branch": case["origin"],
+            "key": key,
+            "operation_id": op,
+            "generation": case["expected_generation"],
+            **self.refs["leaf"],
+        }
         if case["fault"] == "revocation-capacity":
             # 255 条实际墓碑，已有 B 许可预留最后一个名额。
             for i in range(255):
                 report = await self.ctl.revoke(self.basis("root", f"other-{i}"))
                 assert report["revision"] == i + 1 and not report["cleanup_pending"]
-            self.facts["capacity"] = await self.manage(
-                "root", {"task": "occupancy", "used": report["revision"]}
-            )
+            stats = await self.ctl.stats()
+            self.facts["capacity"] = {k: v for k, v in stats.items() if k.startswith("revocation_")}
+            assert stats["revocation_slots"] == 256 and stats["revocation_reservations"] == 1
+            assert stats["revocation_tombstones"] == 255
         if case["fault"] == "lost-receipt":
             invocation = await self.ctl.invoke(self.handles["root"], "manage", data)
             # 不领取原结果，等独立提供端记录提交后丢弃调用。
@@ -286,10 +303,17 @@ class Scenario:
                     await asyncio.sleep(0.003)
             await self.ctl.close(invocation)
             data = {"task": "lookup", "operation_id": op}
-        manager = case["actor"] == "manager"
-        client, handle = (self.ctl, self.handles["root"]) if manager else (self.reader, self.a)
+        client = self.ctl
+        if case["actor"] != "manager":
+            client = self.reader
+            manager = replace(manager, client=client, handle=self.a)
         try:
-            reply = await self.observe(client, client.call(handle, "manage", data))
+            request = (
+                manager.lookup(op)
+                if data["task"] == "lookup"
+                else manager.admit(op, self.refs["leaf"], case["expected_generation"])
+            )
+            reply = await self.observe(client, request)
         except RemoteError as exc:
             assert exc.receipt and exc.receipt.dispatch_fact == "DISPATCHED"
             self.result = {"ACCESS_DENIED": "denied", "QUOTA_EXCEEDED": "exhausted"}[exc.code]
@@ -310,9 +334,7 @@ class Scenario:
 
     async def quota_check(self):
         # 接纳被拒后，既有关系仍可撤回。再增加不同许可号必须由真实内核拒绝。
-        receipt = await self.ctl.revoke(
-            self.basis("root", self.edges["root", "B", "child"]["basis"])
-        )
+        receipt = await self.manager("root", "B", "child").withdraw("stop-B", 1)
         assert receipt["revision"] == 256 and receipt["cleanup_pending"]
         self.facts["reserved"] = receipt
         try:
@@ -377,9 +399,6 @@ class Scenario:
             old = await self.open_edge(self.a, "root", "child", "A")
             await self.close(old)
             await self.close(self.a)
-            await self.manage(
-                "root", {"task": "hide", "operation_id": "hide", "branch": "A", "key": "child"}
-            )
             await self.revoke("root", "child")
             assert self.revocations[-1]["invalidated"] == 0
             assert not self.revocations[-1]["cleanup_pending"]
@@ -388,9 +407,8 @@ class Scenario:
         self.visible = await self.inspect()
         if "replace" in steps:
             generation = self.facts["view"]["keys"][case["selector"]]
-            await self.manage(
-                "root", self.admission("root", "A", case["selector"], "replace", generation + 1)
-            )
+            await self.manager("root", "A", case["selector"]).withdraw("before-replace", generation)
+            await self.bind_edge("root", "A", case["selector"], "replace", generation + 1)
         parts = case["selector"].split("/") if "next" in steps else [case["selector"]]
         base = self.parent
         for index, key in enumerate(parts):
@@ -441,7 +459,7 @@ class Scenario:
             selector = self.basis("leaf", "object-leaf")
             self.revocations.append({"selector": selector, **await self.ctl.revoke(selector)})
         if "rebind" in steps:
-            await self.manage("root", self.admission("root", "A", "child", "renew", 2))
+            await self.bind_edge("root", "A", "child", "renew", 2)
         if "read" in steps or "read-old" in steps:
             try:
                 value = await self.reader.call(base, "read", {})

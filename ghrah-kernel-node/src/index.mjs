@@ -89,3 +89,4 @@ export async function connectWorker(payloads, args = process.argv.slice(2), opti
     throw error;
   }
 }
+export { AdmissionManager, discover } from "./admission.mjs";

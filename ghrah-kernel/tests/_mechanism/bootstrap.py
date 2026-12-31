@@ -158,6 +158,9 @@ async def open_service_chain(
                 requires_ns_root=False,
                 accept_transfers=True,
                 accept_exit_ack=exit_ack,
+                accept_fractal=any(
+                    "grants" in r for r in (host_options or {}).get("fractal_read_v1", [])
+                ),
             )
             host.observer_token, host.peer_token = observer_token, peer_token
             if assemble:

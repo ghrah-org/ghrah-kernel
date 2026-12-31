@@ -249,6 +249,12 @@ class Processes:
         for scheme_id in self._retired_schemes - retained:
             kernel.schemes.pop(scheme_id, None)
             self._retired_schemes.remove(scheme_id)
+            refs = kernel.references
+            for key in list(refs.reservations):
+                if key[0] == scheme_id:
+                    del refs.reservations[key]
+                    if refs.bases[key] == 0:
+                        del refs.bases[key]
 
     def _inflight_domains(self):
         kernel = self.kernel

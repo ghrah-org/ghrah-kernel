@@ -6,13 +6,14 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+from ghrah_kernel.integration.admission import AdmissionHost, Candidate, Origin
 from ghrah_kernel.integration.grants import issue_grant
 from ghrah_kernel.integration.identity import ResourceNamespace
 from ghrah_kernel.integration.namespace_provider import NamespaceProvider
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
-from .contracts import BOOTSTRAP, mechanism_identities
+from .contracts import BOOTSTRAP, OBSERVER, mechanism_identities
 from .liveness import barrier
 
 CONTRACTS = {"ns": "names/v1", "root": "admission/v1", "module": "module/v1", "leaf": "child/v1"}
@@ -41,15 +42,15 @@ def specs(names):
 
 
 class Host:
-    def __init__(self, config):
+    def __init__(self, config, caller):
         self.directory = Path(config["directory"])
         self.depth = config["depth"]
         self.objects = {}
         self.sequence = 0
-        self.edges = {}
-        self.hidden = set()
-        self.receipts = {}
-        self.occupied = 0
+        self.tables = {}
+        self.origins = {}
+        self.caller = caller
+        self.config = config
         self.names = NamespaceProvider(identities(), BOOTSTRAP)
 
     def record(self, kind, **data):
@@ -70,28 +71,33 @@ class Host:
         detail = ctx.fractal
         if detail and detail["mode"] == "resolve":
             branch = self.objects[ctx.provider_object_id]
-            edge = self.edges.get((scheme, branch, path))
             self.record("resolve", scheme=scheme, branch=branch, key=path)
-            if not edge:
-                raise ProviderFault("ACCESS_DENIED", "无接纳")
-            if not self.depth[branch]:
-                raise ProviderFault("QUOTA_EXCEEDED", "来源的遍历预算已耗尽")
-            # 已隐藏的旧路由仍可返回迟到选择，由内核按许可墓碑阻断。
-            return {"result": "admitted", **edge, "path": branch}
+            return self.table(ctx.scheme_id).resolve(
+                ctx, self.origins[ctx.provider_object_id], path
+            )
         if detail:
             branch = path
             if detail["mode"] != "target" or branch not in ("A", "B"):
                 raise ProviderFault("ACCESS_DENIED", "目标不接受该来路")
             actions = ("read",) if scheme == "leaf" else ()
             self.record("target", scheme=scheme, branch=branch, **detail)
+        elif (
+            scheme == "root"
+            and path == "/manager"
+            and self.config.get("contest")
+            and ctx.principal == OBSERVER
+        ):
+            branch = "manager"
+            actions = ("manage",)
         elif scheme == "root" and path in ("/A", "/B"):
             branch = path[1:]
             actions = ("discover", "read", "manage")
         else:
             raise ProviderFault("ACCESS_DENIED", "目标不能由根路径直接打开")
         self.sequence += 1
-        obj = f"{ctx.scheme_id}-{self.sequence}"
+        obj = "manager" if branch == "manager" else f"{ctx.scheme_id}-{self.sequence}"
         self.objects[obj] = branch
+        self.origins[obj] = Origin.from_open(branch, ctx)
         self.record("issue", scheme=scheme, branch=branch, obj=obj)
         if detail:
             await self.pause("install", obj)
@@ -105,36 +111,37 @@ class Host:
             ),
         }
 
-    def manage(self, scheme, data):
-        task = data["task"]
-        if task == "occupancy":
-            self.occupied = data["used"]
-            return {"used": self.occupied}
-        op = data["operation_id"]
-        if task == "lookup":
-            return self.receipts[op][1]
-        if op in self.receipts:
-            prior, receipt = self.receipts[op]
-            if prior != data:
-                raise ProviderFault("INVALID_ARGUMENT", "同号异参", effect="NO_EFFECT")
-            return receipt
-        key = (scheme, data["branch"], data["key"])
-        if task == "hide":
-            self.hidden.add(key)
-            return {"hidden": True}
-        edge = data["edge"]
-        old = self.edges.get(key)
-        if old and edge["generation"] <= old["generation"]:
-            raise ProviderFault("STALE_REFERENCE", "代次未递增", effect="NO_EFFECT")
-        # 单引导方串行分配，已写入内核的独立墓碑与预留的不同许可号共享额度。
-        if not old and self.occupied + len(self.edges) >= 256:
-            raise ProviderFault("QUOTA_EXCEEDED", "无剩余撤权名额", effect="NO_EFFECT")
-        self.edges[key] = edge
-        self.hidden.discard(key)
-        receipt = {"operation_id": op, "branch": data["branch"], "key": data["key"], **edge}
-        self.receipts[op] = (data, receipt)
-        self.record("commit", **receipt)
-        return receipt
+    def table(self, sid):
+        if sid not in self.tables:
+            name = self.provider.bound[sid]["name"]
+            principals = frozenset({OBSERVER})
+            candidates = [
+                Candidate(
+                    row["branch"],
+                    row["key"],
+                    row["basis"],
+                    CONTRACTS[row["target"]],
+                    row["branch"],
+                    principals,
+                    principals,
+                    nested=name == "module",
+                    depth=self.depth[row["branch"]],
+                )
+                for row in self.config["candidates"]
+                if row["source"] == name
+            ]
+            self.tables[sid] = AdmissionHost(
+                self.caller,
+                scheme_id=sid,
+                scope="mechanism",
+                contract=CONTRACTS[name],
+                bootstrap=BOOTSTRAP,
+                candidates=candidates,
+                managers={(OBSERVER, "manager"): frozenset({"A"})}
+                if name == "root" and self.config.get("contest")
+                else None,
+            )
+        return self.tables[sid]
 
     async def invoke(self, ctx, action, data):
         scheme = self.provider.bound[ctx.scheme_id]["name"]
@@ -143,23 +150,26 @@ class Host:
             return self.names.invoke(ctx, action, data)
         if action == "manage":
             self.record("manage", principal=ctx.principal, task=data["task"])
-            if ctx.principal != BOOTSTRAP or ctx.provider_object_id != "root":
-                raise ProviderFault("ACCESS_DENIED", "没有接纳管理权", effect="NO_EFFECT")
-            return ProviderResult(
-                self.manage(scheme, data),
-                "NO_EFFECT" if data["task"] == "lookup" else "EFFECT_OCCURRED",
-            )
+            if (
+                self.config.get("contest")
+                and data.get("operation_id") == "race"
+                and data.get("task") == "admit"
+            ):
+                self.record(
+                    "contender",
+                    principal=ctx.principal,
+                    issuer=ctx.scheme_id,
+                    session=ctx.session_id,
+                )
+                (self.directory / ("ready-" + scheme)).touch()
+                await barrier(self.directory / "start")
+            result = await self.table(ctx.scheme_id).manage(ctx, data)
+            if result.reported_effect == "EFFECT_OCCURRED":
+                self.record("commit", **result.value)
+            return result
         branch = self.objects[ctx.provider_object_id]
         if action == "discover":
-            edges = {
-                k[2]: v["generation"]
-                for k, v in self.edges.items()
-                if k[:2] == (scheme, branch) and k not in self.hidden
-            }
-            return ProviderResult(
-                {"keys": edges, "management": self.provider.bound[ctx.scheme_id]["contract"]},
-                "NO_EFFECT",
-            )
+            return self.table(ctx.scheme_id).discover(ctx, self.origins[ctx.provider_object_id])
         if action == "read":
             self.record("read", scheme=scheme, branch=branch)
             await self.pause("dispatch", ctx.provider_object_id)
@@ -169,13 +179,14 @@ class Host:
     def close(self, sid, obj):
         if self.provider.bound[sid]["name"] == "ns":
             return
+        self.origins.pop(obj)
         branch = self.objects.pop(obj)
         self.record("close", obj=obj, branch=branch, scheme=self.provider.bound[sid]["name"])
 
 
 async def serve():
-    async with connect_worker(requires_ns_root=False) as worker:
-        host = Host(worker.configuration)
+    async with connect_worker(requires_ns_root=False, accept_fractal=True) as worker:
+        host = Host(worker.configuration, worker.caller)
         host.provider = Provider(
             worker.endpoint,
             worker.enrollment,

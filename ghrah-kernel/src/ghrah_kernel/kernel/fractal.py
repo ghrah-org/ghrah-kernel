@@ -14,10 +14,11 @@ def rules(rows: list[dict]) -> dict:
     if not isinstance(rows, list) or len(rows) > 64:
         raise ValueError("受管选择上限为 64 项")
     result = {}
+    declared = set()
     for row in rows:
         if (
             not isinstance(row, dict)
-            or set(row) != _FIELDS
+            or set(row) - {"grants"} != _FIELDS
             or not all(label(row[k]) for k in _FIELDS - {"actions", "derive"})
         ):
             raise ValueError("受管关系字段不符")
@@ -25,7 +26,19 @@ def rules(rows: list[dict]) -> dict:
         key = row["source"], row["scheme"], row["key"]
         if key in result:
             raise ValueError("受管关系重复")
-        result[key] = dict(row, actions=tuple(row["actions"]))
+        grants = row.get("grants", [])
+        if "grants" in row and not (
+            isinstance(grants, list)
+            and 1 <= len(grants) <= 64
+            and all(label(g) and g != "root" for g in grants)
+        ):
+            raise ValueError("受管许可清单无效")
+        for grant in grants:
+            index = (*key[:2], grant)
+            if index in declared:
+                raise ValueError("独立位置不能共享关系许可")
+            declared.add(index)
+        result[key] = dict(row, actions=tuple(row["actions"]), grants=frozenset(grants))
     return result
 
 
@@ -139,6 +152,13 @@ async def derive(kernel, session, parent, base, scheme, meta) -> dict:
         raise KernelFault("NOT_SUPPORTED", "目标未开启关系派生")
     relation = (scheme.scheme_id, reply["grant_id"], generation)
     _verify(kernel, session, parent, domain, relation)
+    if rule["grants"]:
+        if relation[1] not in rule["grants"] or kernel.references.reservations.get(
+            relation[:2]
+        ) != (generation, target.scheme_id):
+            raise KernelFault("ACCESS_DENIED", "接纳未取得对应目标的撤权名额")
+    elif relation_grant(kernel, scheme, relation[1]):
+        raise KernelFault("ACCESS_DENIED", "关系许可只能用于指定键")
     opened = await _ask(
         kernel,
         session,
@@ -191,3 +211,94 @@ async def derive(kernel, session, parent, base, scheme, meta) -> dict:
         "expiry": node.expiry,
     }
     return handle_receipt(kernel, session, node, kernel.objects[node.object_id], result)
+
+
+def relation_grant(kernel, scheme, grant_id: str) -> bool:
+    """保留受管许可号，禁止与普通对象许可或其他键混用。"""
+    if not kernel.fractal_rules or not scheme.domain_id:
+        return False
+    source = kernel.processes.domains.get(scheme.domain_id)
+    return bool(
+        source
+        and any(
+            k[:2] == (source.service_key, scheme.name) and grant_id in r["grants"]
+            for k, r in kernel.fractal_rules.items()
+        )
+    )
+
+
+def reserve_basis(kernel, session, row: dict) -> dict:
+    """只接受签发域自己的连接。检查和占位之间没有等待点。"""
+    if session.domain_id is None:
+        raise KernelFault("ACCESS_DENIED", "只能为自身签发的关系预留")
+    if session.hello.get(FEATURE) is not True:
+        raise KernelFault("NOT_SUPPORTED", "未协商关系派生")
+    fields = {
+        "type",
+        "scheme_id",
+        "grant_id",
+        "key",
+        "contract",
+        "target_scheme_id",
+        "target_domain_id",
+    }
+    generation = row.get("generation")
+    if (
+        set(row) != fields | {"generation"}
+        or not all(isinstance(row[k], str) and row[k] for k in fields)
+        or type(generation) is not int
+        or not 1 <= generation < 2**53
+    ):
+        raise KernelFault("INVALID_ARGUMENT", "预留参数不符")
+    sid, grant = row["scheme_id"], row["grant_id"]
+    source = kernel.schemes.get(sid)
+    if not source or source.domain_id != session.domain_id:
+        raise KernelFault("ACCESS_DENIED", "预留必须来自实际签发者")
+    target = kernel.schemes.get(row["target_scheme_id"])
+    if not target or target.domain_id != row["target_domain_id"]:
+        raise KernelFault("STALE_REFERENCE", "目标实例不符")
+    refs = kernel.references
+    for did in (source.domain_id, target.domain_id):
+        domain = kernel.processes.domains.get(did)
+        if (
+            kernel._closing
+            or kernel.shutdown.active
+            or not domain
+            or domain.state != "ready"
+            or domain.reaped
+        ):
+            raise KernelFault("STALE_REFERENCE", "预留双方必须就绪")
+        if did in refs.domains:
+            raise KernelFault("REVOKED", "实例已撤回")
+    if not source.fractal or not target.fractal:
+        raise KernelFault("NOT_SUPPORTED", "未启用关系派生")
+    rule = kernel.fractal_rules.get(
+        (kernel.processes.domains[source.domain_id].service_key, source.name, row["key"])
+    )
+    if not (
+        rule
+        and grant in rule["grants"]
+        and kernel.processes.domains[target.domain_id].service_key == rule["target"]
+        and target.name == rule["target_scheme"]
+        and target.contract == rule["contract"] == row["contract"]
+        and set(rule["actions"]) <= target.actions
+    ):
+        raise KernelFault("ACCESS_DENIED", "预留超出受管选择")
+    index = sid, grant
+    slot = generation, target.scheme_id
+    previous = refs.bases.get(index, 0)
+    if generation <= previous:
+        raise KernelFault("REVOKED", "旧代已撤回")
+    if generation != previous + 1 or refs.reservations.get(index, slot) != slot:
+        raise KernelFault("STALE_REFERENCE", "尚未撤回前代或预留目标冲突")
+    if index not in refs.bases and len(refs.bases) + len(refs.domains) >= refs.max_tombstones:
+        raise KernelFault("QUOTA_EXCEEDED", "无剩余撤权名额")
+    refs.bases.setdefault(index, 0)
+    refs.reservations[index] = slot
+    return {
+        "reserved": True,
+        "scheme_id": sid,
+        "grant_id": grant,
+        "generation": generation,
+        "target_scheme_id": target.scheme_id,
+    }

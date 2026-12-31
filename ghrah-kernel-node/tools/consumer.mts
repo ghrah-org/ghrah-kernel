@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Caller, Endpoint, KernelError, ProtocolError, Provider, ProviderFault,
+import { AdmissionManager, discover, Caller, Endpoint, KernelError, ProtocolError, Provider, ProviderFault,
   connectWorker, jsonPayloads, type Payloads, type Port } from "@ghrah/kernel-node";
 
 async function consume(port: Port, codec: Payloads<number>) {
@@ -27,4 +27,17 @@ async function consume(port: Port, codec: Payloads<number>) {
     },
   });
   return { provider, opening, connectWorker, Endpoint, KernelError, ProtocolError, jsonPayloads };
+}
+
+async function consumeAdmission(caller: Caller, handle: string, parent: string) {
+  const manager = new AdmissionManager(caller, handle, {
+    issuer: "tree", branch: "A", key: "child", grant_id: "A-child",
+  });
+  const target = { scheme_id: "leaf", domain_id: "domain" };
+  const receipt = await manager.admit("attach", target, 1);
+  const original = await manager.lookup(receipt.operation_id);
+  const keys = (await discover(caller, parent)).keys;
+  // @ts-expect-error 精确目标必须包含实例域。
+  await manager.admit("bad", { scheme_id: "leaf" }, 1);
+  return original.generation === keys.child;
 }

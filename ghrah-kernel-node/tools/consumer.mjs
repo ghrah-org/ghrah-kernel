@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import * as sdk from "@ghrah/kernel-node";
 
 assert.deepEqual(Object.keys(sdk).sort(), [
-  "Caller", "Endpoint", "KernelError", "ProtocolError", "Provider", "ProviderFault",
-  "connectWorker", "jsonPayloads",
+  "AdmissionManager", "Caller", "Endpoint", "KernelError", "ProtocolError", "Provider", "ProviderFault",
+  "connectWorker", "discover", "jsonPayloads",
 ]);
+assert.equal(typeof sdk.AdmissionManager.prototype.admit, "function");
+assert.equal(typeof sdk.AdmissionManager.prototype.lookup, "function");
+assert.equal(typeof sdk.discover, "function");
 const sample = { message: "独立安装", values: [1, true] };
 assert.deepEqual(sdk.jsonPayloads.decode(sdk.jsonPayloads.encode(sample)), sample);
 

@@ -12,5 +12,5 @@
     "contracts/kernel/rpc-payload/v1/results.json": "a4102e4ca49132d8d6d14d2b654e580d4a98a8dd7e4cb13d982ca811aa2358b7",
     "contracts/kernel/shared-mapping/v1/python-hosts.json": "b7f2f14e4b121f2d48dec6d997d6a5894f8783e8f93aa13d5ace167b6c9bdd41"
   },
-  "python_source_sha256": "8712c49c828aad67d4a67c224192576bc0503446fd01587bf4cce5db1185da36"
+  "python_source_sha256": "7e285d54cb3fb8434d55efc38e4c9dab86c7e7de20b06379fb5eae2e6d570e3f"
 }

@@ -13,13 +13,13 @@ uv run --all-packages --locked pytest -q -W error ghrah-kernel contracts/kernel
 pnpm --dir ghrah-kernel-node test
 ```
 
-[独立交付与进程对照](ghrah-kernel/docs/development.zh-CN.md)介绍如何导出样本、制作 wheel、tgz 和系统包，以及如何用外部 Rust 程序运行进程测试。系统包修订 10 保持 Python 启动方式。SDK 仍沿用原版本号，交付和回放需核对回执中的摘要。
+[独立交付与进程对照](ghrah-kernel/docs/development.zh-CN.md)介绍如何导出样本、制作 wheel、tgz 和系统包，以及如何用外部 Rust 程序运行进程测试。系统包修订 11 保持 Python 启动方式。SDK 仍沿用原版本号，交付和回放需核对回执中的摘要。
 
 ## 分形只读派生
 
 Python 和 Node SDK 通过现有的 `open` 提供 `openat`，保留 14 个 ABI 入口。默认关闭。受信启动配置、会话、来源和目标均须明确允许。每次选择一个局部键，最多连续两跳。撤回上游许可后，相应分支和副本失效，其他独立授权仍可用。
 
-参见[启用示例与双内核联验](ghrah-kernel/docs/development.zh-CN.md#启用受限的局部读取)。[26 例分形样本](contracts/kernel/fractal/v1.json)单独锁定，三端读取样本与实际进程验证分别记录。
+参见[启用示例与双内核联验](ghrah-kernel/docs/development.zh-CN.md#启用受限的局部读取)。[26 例分形样本](contracts/kernel/fractal/v1.json)单独锁定，三端读取样本与[逐例运行时签收](ghrah-kernel/docs/development.zh-CN.md#分形向量逐例签收)分别记录。
 
 ## 跨语言联验
 

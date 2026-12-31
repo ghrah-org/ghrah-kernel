@@ -47,6 +47,9 @@ def main() -> None:
         assert left[key] == right[key], key
     for key in ("before_dispatch", "released_late", "during_dispatch", "during_restart", "leaf"):
         assert left["dynamic"][key] == right["dynamic"][key], key
+    fields = ("host", "generation", "revision", "invalidated", "cleanup_pending", "live_leaf")
+    for a, b in zip(left["dynamic"]["withdrawals"], right["dynamic"]["withdrawals"], strict=True):
+        assert all(a[k] == b[k] for k in fields), (a, b)
     with args.out.open("x", encoding="utf8") as out:
         json.dump(result, out, ensure_ascii=False, indent=2)
         out.write("\n")

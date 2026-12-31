@@ -254,6 +254,8 @@ class References:
         else:
             if session.role != "bootstrap":
                 raise KernelFault("ACCESS_DENIED", "没有许可根或实例撤权资格")
+            # 计数前去掉已关闭且没有使用者的记录，保留在途调用和子引用的祖先。
+            self.prune()
             if kind == "basis":
                 sid, grant_id, revision = (
                     selector["scheme_id"],
@@ -302,6 +304,8 @@ class References:
             x for x in self.nodes.values() if x.object_id in channel_objects and x not in selected
         ]
         fresh = [x for x in selected if x.revoked_at is None]
+        # 仅本次撤掉最后一个活句柄的外部对象需要归还。调用借用只会推迟归还。
+        affected = [self.kernel.objects[n.object_id] for n in fresh if n.live_ref]
         changed = bool(fresh) or (tombstone is not None and changed)
         if changed:
             self.revision += 1
@@ -322,5 +326,10 @@ class References:
         return {
             "revision": self.revision,
             "invalidated": len(fresh),
-            "cleanup_pending": bool(self.kernel._maintenance),
+            "cleanup_pending": any(
+                not obj.refs
+                and not obj.root
+                and self.kernel.schemes[obj.scheme_id].domain_id is not None
+                for obj in affected
+            ),
         }

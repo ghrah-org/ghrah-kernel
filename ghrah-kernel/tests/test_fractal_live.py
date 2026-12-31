@@ -140,6 +140,13 @@ async def exercise():
         local = await hop(a, "local")
         assert await caller.call(local, "read", {}) == "a"
         await fails(hop(local, "local"), "ACCESS_DENIED")
+        # 仅撤副本不会触发提供者归还，最后一个句柄失效才需要。
+        duplicate = (await caller.dup(local))["handle_id"]
+        partial = await caller.revoke({"type": "handle", "handle": duplicate})
+        assert partial["invalidated"] == 1 and partial["cleanup_pending"] is False
+        await caller.close(duplicate)
+        final = await caller.revoke({"type": "handle", "handle": local})
+        assert final["invalidated"] == 1 and final["cleanup_pending"] is True
         await caller.close(local)
         with patch.object(caller.rpc, "exchange", wraps=caller.rpc.exchange) as wire:
             m = await hop(a, "next")

@@ -227,6 +227,7 @@ async def scenario(host, gate):
     await close(a, b, n, m, old, saved, fresh, child, other)
     counts = await wait_leaf(lambda r: r["closed"] == r["issued"])
     assert counts["read"] == 23
+    assert [event["cleanup_pending"] for event in events] == [True, False, True, True]
     return {
         "withdrawals": events,
         "before_dispatch": before.dispatch_fact,
